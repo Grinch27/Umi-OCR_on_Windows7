@@ -1,4 +1,5 @@
-# 双层输出验证 Tr 3、原图流、页面框和批注。修复不完整或重名副本的写入。
+# Layered PDF uses a non-embedded CIDFont + ToUnicode; single-layer output is unchanged.
+# Target runtime: PyMuPDF 1.24.11; Win7 viewer acceptance remains pending.
 
 # 双层可搜索 searchable pdf
 # https://github.com/pymupdf/PyMuPDF/discussions/2299
@@ -8,7 +9,11 @@ import fitz  # PyMuPDF
 
 from umi_log import logger
 from .output import Output
-from .preserve_pdf import insert_invisible_lines, save_layered_copy
+from .preserve_pdf import (
+    choose_layer_fontname,
+    insert_invisible_lines,
+    save_layered_copy,
+)
 
 
 class OutputPdfLayered(Output):
@@ -20,11 +25,14 @@ class OutputPdfLayered(Output):
         self.outputPath = f"{self.dir}/{self.fileName}.layered.pdf"  # 输出路径
         self.pdf = None
         self.existentPages = []  # 已处理的页数
-        self.isInsertFont = False  # 是否有字体嵌入
+        self.isInsertFont = False  # 是否有字体嵌入（单层输出使用）
         self.opacity = 0  # 双层 PDF；单层子类会设为 1
         self._layer_error = None
+        self._layer_fontname = None
+        self._char_to_cid = {}
+        self._cid_to_char = {}
         try:
-            self.font = fitz.Font("cjk")  # 字体
+            self.font = fitz.Font("cjk")  # 内置字体，仅用于单层输出和文字测量
         except Exception as e:
             raise Exception(f"Failed to load cjk font. {e}\n无法加载cjk字体。")
         try:
@@ -92,7 +100,15 @@ class OutputPdfLayered(Output):
         if self.opacity == 0:
             if res["code"] == 100:
                 try:
-                    insert_invisible_lines(self.pdf[pno], res["data"])
+                    if self._layer_fontname is None:
+                        self._layer_fontname = choose_layer_fontname(self.pdf)
+                    insert_invisible_lines(
+                        self.pdf[pno],
+                        res["data"],
+                        self._char_to_cid,
+                        self._cid_to_char,
+                        self._layer_fontname,
+                    )
                 except Exception as error:
                     self._layer_error = f"第 {pno + 1} 页写入文字失败：{error}"
             elif res["code"] != 101:
@@ -146,7 +162,12 @@ class OutputPdfLayered(Output):
         logger.info(f"保存{len(self.pdf)}页PDF：{self.outputPath}")
         if self.opacity == 0:
             try:
-                save_layered_copy(self.pdf, self.outputPath)
+                save_layered_copy(
+                    self.pdf,
+                    self.outputPath,
+                    self._layer_fontname,
+                    self._cid_to_char,
+                )
             finally:
                 self.pdf.close()
             return
