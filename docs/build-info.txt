@@ -1,0 +1,44 @@
+﻿Umi-OCR Win7 SP1 x64 CPU Offline Candidate
+Historical build date = 2026-11-28 (Asia/Shanghai)
+Main program = Umi-OCR v2.1.5 Rapid distribution, original launcher and embedded Windows runtime
+Embedded runtime = CPython 3.8.10, Qt 5.15.2, PySide2 5.15.2.1, PyMuPDF 1.24.11, MuPDF 1.24.10
+Default OCR = PP-OCRv6 medium DET + medium REC, PP-LCNet_x0_25_textline_ori
+Engine = KK Du PaddleOCR-ncnn-CPP_plugin v1.2 source, ncnn 1.0.20241226, OpenCV 4.11.0 static CPU subset
+Cross build = Debian MinGW-w64 POSIX GCC 14, CMake 3.31.6, Windows subsystem 6.01
+v6 executable static dependencies = KERNEL32.dll, msvcrt.dll, WS2_32.dll, no delay imports
+Precision = FP32 CPU inference option, upstream ncnn DET/REC weight blocks stored in FP16
+CPU default = AVX2, 2 threads, original model weights, complete CTC dictionary, no Vulkan
+Document defaults = 300 dpi, DET longest edge 2880, full-width overlapping DET strips, single-column rows, save blank pages
+
+PDF = original document copy with additional text render mode 3, existing image streams kept, separate exclusive output path
+Font = Umi OCR Search derived from Noto Sans CJK SC 2.004 / SIL OFL 1.1, canonical search mappings
+Changes = bounded local JSON pipe, fixed medium configuration, Windows 7 CPU rebuild, PDF geometry and duplicate handling
+Windows runtime system dependency = Win7 Universal CRT for upstream Umi-OCR, target patch state pending
+Optional offline system update = Support/Windows6.1-KB2999226-x64.msu, official Microsoft developer redistributable
+Validation = Linux native inference with Windows release asset models, exact PyMuPDF 1.24.11, plus Windows PE static inspection
+Windows launch and viewer acceptance = NOT TESTED at this historical source snapshot (target Win7 SP1 x64)
+
+Pinned upstream releases and model records
+https://github.com/hiroi-sora/Umi-OCR/releases/tag/v2.1.5
+https://gitee.com/ginkdu/paddle-ocr-ncnn-cpp_plugin/releases/tag/v1.2
+https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det
+https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec
+https://www.microsoft.com/en-us/download/details.aspx?id=48234
+
+SHA-256
+659c55896c32a5e019dc7bde1713d0e5c73186a2c653bed84c4480fa1795b722  Umi-OCR_Rapid_v2.1.5.7z.exe (103369422 bytes)
+fadecf6376fe8e5263d079d8785c2c71cfcdee725dd79c5345d586b558f056d9  PPOCR-ncnn-CPU.7z (80242214 bytes)
+d6c66697dd62b8a759c57eb6bc173359562a7313c3e9e5788ff5dab4ddfe90c5  v1.2.tar.gz (28611550 bytes)
+2a9f224aab5f016ce790d0bb4f90c495ce4ed5620a9617e4ca522cbc5ca331d1  ncnn-20241226-src.tar.gz (13151099 bytes)
+9a7c11f924eff5f8d8070e297b322ee68b9227e003fd600d4b8122198091665f  opencv-4.11.0-src.tar.gz (95051012 bytes)
+2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b  noto-sc.otf (16437364 bytes)
+0e35214f66a005ceccdf400609a66a2177bb7f79f1055ceb1863aa300abcb3b3  Windows6.1-KB2999226-x64.msu (1026422 bytes)
+f69078e2cff5ab399e4d229ec25a16cda77845d6b9925dbbb1654463294e16c6  ppocr_ocr_cpu.exe (21603523 bytes)
+b62e900da8bacb5b8d9655f73fcb5aff618ca532e4c7a3568ff795bfbfd0d2a7  PP_LCNet_x0_25_textline_ori.bin (486108 bytes)
+541a4e505b7f217bb73b7cc00aa3d0cd497f3dfea90108139580cf6802ab04e9  PP_LCNet_x0_25_textline_ori.param (7066 bytes)
+cd94affa5d099a21fe709c7ab258b2bcf98463d4a6b502bf4678a0d25d1324f9  PP_OCRv6_medium_det.bin (31034096 bytes)
+fa6ea85f273e4883bf567a7425aabf5cf7c30e44d089c20b62f7043961963fd0  PP_OCRv6_medium_det.param (23446 bytes)
+8245e47e944c0dff7d4583b2c8c11d362d99d7f144777439e2435e2e6b116b96  PP_OCRv6_medium_rec.bin (38293100 bytes)
+35113d9cc8532368d838944211c925288513c81efe6482108c6992b643bfc999  PP_OCRv6_medium_rec.param (15046 bytes)
+e07ed91571983f5ee096df61ad7cb585eb79411715553ff14f5882b6052b24e0  ppocr_keys_v6.txt (74949 bytes)
+9b11c48136785c2451c77244ad32fb361fc3f302581e6220843d849008c598c4  UmiOCRSearch-Regular.otf (16436404 bytes)

@@ -1,0 +1,18 @@
+﻿Umi-OCR and its Windows runtime are by hiroi-sora under MIT. The modified Python and QML source ships in UmiOCR-data.
+The Python embeddable distribution and wheels retain their own notices in UmiOCR-data/runtime and site-packages.
+PyMuPDF 1.24.11 and MuPDF 1.24.10 are distributed here with their AGPL source archives in Sources.
+Qt 5.15.2 and PySide2/Shiboken2 5.15.2.1 are supplied as replaceable libraries from the upstream Umi-OCR runtime.
+The Qt/PySide LGPL offer includes the accompanying licenses and access to the exact upstream source versions.
+Qt source https://download.qt.io/archive/qt/5.15/5.15.2/submodules/
+PySide/Shiboken source https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v5.15.2.1
+Original VC runtime files remain with the distributed Python and Qt libraries. See Microsoft software license terms.
+The optional Win7 KB2999226 MSU is from the Microsoft Windows Universal CRT developer redistribution archive.
+Microsoft UCRT redistribution https://www.microsoft.com/en-us/download/details.aspx?id=48234
+ncnn engine source and its bundled component licenses are in Sources/Win7-ncnn-engine.
+ncnn source https://github.com/Tencent/ncnn/tree/20241226
+OpenCV source https://github.com/opencv/opencv/tree/4.11.0
+PaddleOCR v6 weights are the original ncnn conversions distributed by KK Du. Official PaddlePaddle dictionary order was verified.
+Umi OCR Search is derived from Noto Sans CJK SC 2.004 and preserves its glyph outlines. Copyright 2014–2021 Adobe.
+Its Unicode alias map and font names are adjusted for PDF extraction. The derivative remains under the SIL OFL.
+Original font source https://github.com/notofonts/noto-cjk/tree/Sans2.004
+Umi-OCR Windows runtime source https://github.com/hiroi-sora/Umi-OCR_runtime_windows/tree/2.1.5
