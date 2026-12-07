@@ -58,12 +58,17 @@ def insert_invisible_lines(page, blocks):
 
 def save_layered_copy(doc, path):
     path = Path(path)
-    # Exclusive creation also protects the source if the user chooses a
-    # conflicting output name, and avoids races with another write.
-    with path.open("xb") as output:
+    # Exclusive creation protects the source if the output name conflicts.
+    # Close the placeholder before PyMuPDF saves by path: on Windows MuPDF
+    # must be able to replace the target file without an open handle.
+    with path.open("xb"):
+        pass
+    try:
+        doc.save(str(path), encryption=fitz.PDF_ENCRYPT_KEEP)
+    except Exception:
+        # Do not let cleanup failure mask the original save exception.
         try:
-            doc.save(output, encryption=fitz.PDF_ENCRYPT_KEEP)
-        except Exception:
-            output.close()
             path.unlink(missing_ok=True)
-            raise
+        except OSError:
+            pass
+        raise
