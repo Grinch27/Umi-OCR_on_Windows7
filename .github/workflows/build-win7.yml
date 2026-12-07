@@ -1,0 +1,92 @@
+# Next: verify model archive paths/dictionaries and construct independent GUI ZIPs.
+# Win7 execution and redistribution eligibility are not established by this workflow.
+name: Build Win7 CPU OCR
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-win7.yml'
+      - 'tools/**'
+      - 'overlays/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Acquire and inspect pinned GUI and v6 model inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          curl -fL --retry 2 --max-time 300 -o rapid.7z.exe https://github.com/hiroi-sora/Umi-OCR/releases/download/v2.1.5/Umi-OCR_Rapid_v2.1.5.7z.exe
+          echo '659c55896c32a5e019dc7bde1713d0e5c73186a2c653bed84c4480fa1795b722  rapid.7z.exe' | sha256sum -c
+          7z l rapid.7z.exe > evidence/rapid-files.txt
+          curl -fL --retry 2 --max-time 300 -o v6-models.tar.gz https://github.com/Avafly/PaddleOCR-ncnn-CPP/releases/download/v0.3.1/archive.tar.gz
+          echo '42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7  v6-models.tar.gz' | sha256sum -c
+          tar -tzf v6-models.tar.gz > evidence/model-files.txt
+          grep -Ei 'v6|keys|dict|config\.json' evidence/model-files.txt > evidence/v6-files.txt
+          cat evidence/v6-files.txt
+          sha256sum rapid.7z.exe v6-models.tar.gz > evidence/input-SHA256SUMS.txt
+      - name: Upload input inventory
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-v6-input-inventory
+          path: evidence/
+          if-no-files-found: warn
+  engine:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 90
+    steps:
+      - name: Install cross compiler and build tools
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 patch
+          x86_64-w64-mingw32-g++-posix --version
+          cmake --version
+      - uses: actions/checkout@main
+      - name: Acquire fixed engine source inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/{ncnn,opencv,engine-source} evidence
+          curl -fL --retry 2 --max-time 300 -o work/ncnn.tar.gz https://codeload.github.com/Tencent/ncnn/tar.gz/refs/tags/20241226
+          curl -fL --retry 2 --max-time 300 -o work/opencv.tar.gz https://codeload.github.com/opencv/opencv/tar.gz/refs/tags/4.11.0
+          curl -fL --retry 2 --max-time 300 -o work/engine.tar.gz https://gitee.com/ginkdu/paddle-ocr-ncnn-cpp_plugin/repository/archive/v1.2.tar.gz
+          (cd work && sha256sum ncnn.tar.gz opencv.tar.gz engine.tar.gz) | tee evidence/source-SHA256SUMS.txt
+          (cd work && sha256sum -c <<'SUMS'
+          2a9f224aab5f016ce790d0bb4f90c495ce4ed5620a9617e4ca522cbc5ca331d1  ncnn.tar.gz
+          9a7c11f924eff5f8d8070e297b322ee68b9227e003fd600d4b8122198091665f  opencv.tar.gz
+          d6c66697dd62b8a759c57eb6bc173359562a7313c3e9e5788ff5dab4ddfe90c5  engine.tar.gz
+          SUMS
+          )
+          tar -xzf work/ncnn.tar.gz -C work/ncnn --strip-components=1
+          tar -xzf work/opencv.tar.gz -C work/opencv --strip-components=1
+          tar -xzf work/engine.tar.gz -C work/engine-source --strip-components=1
+          cp -a overlays/ncnn-engine/. work/engine-source/
+      - name: Cross-build existing AVX2 CPU engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          OCR_BUILD_JOBS=3 bash tools/build-win7.sh "$PWD/work/ncnn" "$PWD/work/opencv" "$PWD/work/engine-source" "$PWD/work/out"
+          test -s work/out/engine/ppocr_ocr_cpu.exe
+          x86_64-w64-mingw32-objdump -p work/out/engine/ppocr_ocr_cpu.exe | tee evidence/engine-pe.txt
+          sha256sum work/out/engine/ppocr_ocr_cpu.exe > evidence/engine-SHA256SUMS.txt
+      - name: Upload cross-build evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-engine-build-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - name: Upload engine candidate
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-avx2-engine-candidate
+          path: work/out/engine/ppocr_ocr_cpu.exe
+          if-no-files-found: error
