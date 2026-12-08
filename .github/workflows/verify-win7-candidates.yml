@@ -20,13 +20,13 @@ jobs:
       - uses: actions/download-artifact@main
         with:
           name: win7-source-separated-runtime-candidates
-          run-id: 47983318033
+          run-id: 47984445823
           github-token: ${{ github.token }}
           path: candidates
       - uses: actions/download-artifact@main
         with:
           name: win7-v6-gui-candidates
-          run-id: 47979741911
+          run-id: 47984445823
           github-token: ${{ github.token }}
           path: originals
       - name: Compare all original runtime file payloads with source-separated candidates
@@ -83,9 +83,9 @@ jobs:
 
           root = Path.cwd()
           expected = {
-              "medium": "093b961a93250422763cda3188c4f7e1ad8d41a0a8d058ee3056f61ddd173ad2",
-              "small": "a6a6bc79970b1ddd867881cd961bbe9d163726feb72febdd522263e765cda151",
-              "tiny": "0cc9dd10cebf1762accd13e301c9cc63546bdcc93748dac6de9c96368577fa94",
+              "medium": "d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8",
+              "small": "a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00",
+              "tiny": "92959f486bf962a9a51af013b0f34a45b73cba9c8ae6d3dcabbf7bc61eb1bc98",
           }
           def sha(path):
               with path.open("rb") as f:
@@ -244,7 +244,7 @@ jobs:
                       stems = (f"PP_OCRv6_{variant}_det", f"PP_OCRv6_{variant}_rec", "PP_LCNet_x0_25_textline_ori")
                       models = {p.name for p in (plugin / "models").iterdir()}
                       assert models == {stem + ext for stem in stems for ext in (".param", ".bin")} | {dictionary}
-                      assert sha(plugin / "ppocr_ocr_cpu.exe") == "c47f2e7dae33ab59bc34eec20945e7a8c3b374a33f92e4a80befde0af958111a"
+                      assert sha(plugin / "ppocr_ocr_cpu.exe") == "74a1087b2b697d0606b82eba672d2b1421f02b8f175d9cfa42337aa61bd2d784"
                       assert sha(data / "fonts/UmiOCRSearch-Regular.otf") == "9b11c48136785c2451c77244ad32fb361fc3f302581e6220843d849008c598c4"
                       for required in ("Umi-OCR.exe", "UmiOCR-data/runtime/python.exe",
                                        "UmiOCR-data/runtime/pythonw.exe", "Licenses/THIRD-PARTY-NOTICES.txt",
@@ -268,7 +268,7 @@ jobs:
               except Exception as error:
                   failures.append({"variant": variant, "error": repr(error)})
                   print(variant, repr(error), flush=True)
-          report = {"source_run": 47983318033, "source_commit": "b51bb27ce01d71cb42353e3cda005ceb45938033",
+          report = {"source_run": 47984445823, "source_commit": "a4c06ba0b695359f355d9c35fd8469ce77646c9c",
                     "inventory": inventory, "failures": failures}
           (root / "evidence/inventory.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           print(json.dumps(report), flush=True)
@@ -283,13 +283,15 @@ jobs:
           path: evidence/
           if-no-files-found: warn
   gui:
+    # The official source-separated build already tests GUI launch; keep manual recheck available.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@main
         with:
           name: win7-source-separated-runtime-candidates
-          run-id: 47983318033
+          run-id: 47984445823
           github-token: ${{ github.token }}
           path: candidates
       - name: Launch original GUI and inspect candidate process windows
