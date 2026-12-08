@@ -1,4 +1,4 @@
-# CLI engineering candidate: real Win7, dependency minimization and mixed-PDF
+# CLI engineering candidate: real Win7 and mixed-PDF
 # acceptance remain pending. Preserve GUI packages and original PDF content.
 # Reuse the installed variant's OCR API and the existing non-embedded CID writer.
 # Validate Unicode paths, blank/rotated/cropped pages, exit codes and output conflicts.
@@ -22,8 +22,7 @@ def load_api(threads):
     site.addsitedir(str(packages))
     sys.path.insert(0, str(DATA))
     sys.path.insert(0, str(DATA / "py_src/imports"))
-    # Preserve the existing runtime DLL search path until dependency tests
-    # establish which redistributable runtime files can actually be removed.
+    # Keep the existing CRT search path; Qt GUI binaries are not required.
     runtime = packages / "PySide2"
     if runtime.is_dir():
         os.environ["PATH"] = str(runtime) + os.pathsep + os.environ.get("PATH", "")
@@ -83,11 +82,14 @@ def covers_existing(box, originals, fitz):
 
 def process_pdf(api, source, destination, dpi):
     import fitz
-    from py_src.ocr.output.preserve_pdf import (
-        choose_layer_fontname,
-        insert_invisible_lines,
-        save_layered_copy,
-    )
+    # Load the original writer without the GUI package initialization.
+    writer_path = DATA / "py_src/ocr/output/preserve_pdf.py"
+    spec = importlib.util.spec_from_file_location("cli_preserve_pdf", str(writer_path))
+    writer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(writer)
+    choose_layer_fontname = writer.choose_layer_fontname
+    insert_invisible_lines = writer.insert_invisible_lines
+    save_layered_copy = writer.save_layered_copy
 
     with fitz.open(str(source)) as doc:
         if not doc.is_pdf or doc.is_encrypted:
