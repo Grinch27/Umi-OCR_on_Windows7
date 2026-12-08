@@ -117,3 +117,17 @@ CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcrunti
 - 已取得 PDFium/LICENSE 实际文本，SHA-256 76621fcfb65adfd6602b700708b74c8e20f3325b32f1a54bec83a5cf7c679f53；记录 104 个候选构建配置路径，但尚未证明 Wheel 实际启用的第三方组件。完整归属通知及发行资格仍未确认。
 
 本轮未修改候选二进制、GUI、OCR 模型、CRT 或 PDF Writer，未发行 Release。下一步只修复专项证据提取的实际缺口；不重复正式构建，也不把 PE 静态扫描当作 Win7 实机验收。
+
+## 2026-12-08 UTC：PE 解析收敛及 Qt 归属提取修复
+
+[Run 48013612074](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48013612074)（Commit `c8dde6b238be83e76dd545bd9e3319f63d00ce5f`，Job 147297211536 success）复用原147个PE记录，仅重新解析两个曾触及pefile导入计数保护上限的PYD。证据 [Artifact 16146477053](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48013612074/artifacts/16146477053)，2422084 bytes，SHA-256 2f4a3d5e056cbcb88411e5bde1b08967bd14cb4a49700bb3ea9cb45142a1f334；已下载并复算散列、ZIP完整性通过。
+
+- 提高pefile.MAX_IMPORT_SYMBOLS至100000后，_mupdf.pyd普通导入符号由6934增至7118，QtGui.pyd由4237增至4703，两者警告均由23降至0，延迟导入目录大小均为0。149个PE记录无解析警告。
+- GNU objdump -p两次均退出0。Run中DLL集合为空是Python正则表达式多余反斜杠所致。本轮直接读取两份已有objdump输出，按普通导入表的DLL和符号多重集合比对：_mupdf.pyd 10个DLL/7118个符号，QtGui.pyd 12个DLL/4703个符号，双方完全一致，缺失和多余均0。修复工作流正则表达式的提交 `2562e0e42ef8b74fb8f4cd4ed84e8dbbc5acdbf6` 使用[skip ci]，避免为已完成的本地交叉分析重复运行整个专项。修正后的工作流未重新执行。
+- 12个有限WinRT API筛查命中均来自两份vccorlib140.dll（各6个）；149个记录中没有其他文件的普通/延迟vccorlib140.dll导入。静态依赖证据不覆盖所有动态加载或实际Win7执行路径；保留CRT及运行包。
+- Qt源码80个归属文件中44个严格JSON解析成功，35个strict=False容错成功，剩余1个为qttools/tests/manual/qtattributionsscanner/data/qt_attribution.json的Invalid escape测试数据。79个解析成功文件包含150个组件条目；初步候选72个（qtbase 63、qtvirtualkeyboard 4、qtimageformats 2、qtdeclarative/qtquickcontrols2/qtsvg各1），其余78个在初步范围外。候选集还包含其他平台代码，非实际Windows Wheel组件清单。
+- 完整317973个普通tar文件成员路径中141个LicenseFile引用全部存在，123个不同路径的许可证文本已提取；原前缀索引只能命中87个引用。实际QtWebEngine的6个qt_attribution.json均为examples，不覆盖PDFium依赖。
+- 固定Qt 5.15.2源码 [qtpdf.gni](https://github.com/qt/qtwebengine/blob/v5.15.2/src/pdf/qtpdf.gni) 指向 //third_party/pdfium。固定标签 [PDFium BUILD.gn](https://github.com/qt/qtwebengine-chromium/blob/v5.15.2/chromium/third_party/pdfium/BUILD.gn)、[fxcodec](https://github.com/qt/qtwebengine-chromium/blob/v5.15.2/chromium/third_party/pdfium/core/fxcodec/BUILD.gn)、[fxcrt](https://github.com/qt/qtwebengine-chromium/blob/v5.15.2/chromium/third_party/pdfium/core/fxcrt/BUILD.gn)、[fxge](https://github.com/qt/qtwebengine-chromium/blob/v5.15.2/chromium/third_party/pdfium/core/fxge/BUILD.gn) 和 [third_party/BUILD.gn](https://github.com/qt/qtwebengine-chromium/blob/v5.15.2/chromium/third_party/pdfium/third_party/BUILD.gn) 提供lcms2、OpenJPEG、zlib、JPEG、ICU及FreeType/渲染后端等源码依赖方向；V8、XFA、PNG/TIFF等有条件分支，实际配置及链接情况仍需确认。尚未对这些固定标签源码与已归档成员逐字节比对。优先沿实际QtPdf目标依赖收集组件许可证和版权，不无差别扫描整个Chromium。
+- 实际归档中PDFium/LICENSE包含BSD条款与Apache-2.0文本。另有Chromium下FreeType、ICU、libjpeg_turbo、zlib、libpng等许可证路径；路径存在不证明实际链接或通知已经充分。
+
+本轮不重新构建、不裁减、不改变OCR/PDF输出，不发行Release。静态PE调查可作为当前阶段完成，动态加载及Win7实机仍待验收；归属提取技术缺陷已收敛，但实际Wheel构建配置、完整第三方通知、对应源码及发行者资格仍为发行前置条件。
