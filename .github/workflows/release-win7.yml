@@ -1,0 +1,77 @@
+# One-time RC1 draft staging: exact existing GUI ZIPs only.
+# Win7 acceptance and redistribution review are pending; never publish here.
+# CLI and corresponding-source assets are outside this approved staging scope.
+name: Prepare Win7 GUI RC1 draft
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-win7.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v2.1.5-win7-ppocrv6-rc1
+      BINARY_COMMIT: a4c06ba0b695359f355d9c35fd8469ce77646c9c
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-source-separated-runtime-candidates
+          run-id: 47984445823
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Stage exact GUI ZIPs and create unpublished draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cat > release-notes.md <<'NOTES'
+          Windows 7 SP1 x64 / CPU-only / offline / Umi-OCR 2.1.5 GUI / PP-OCRv6.
+
+          **Unpublished engineering candidate. Do not publish until actual Win7 acceptance and applicable redistribution requirements are satisfied.**
+
+          Three independent GUI packages: medium, small and tiny. CLI is not included and will be released separately. AVX2, F16C and FMA are required. Modern Windows GUI, OCR and Layered PDF validation passed; current candidate Win7 execution remains unverified.
+
+          Binary build: [Run 47984445823](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823), commit a4c06ba0b695359f355d9c35fd8469ce77646c9c.
+          Corresponding-source candidate (not attached in this draft): [Artifact 16133903235](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235).
+          [Distribution review](https://github.com/Grinch27/Umi-OCR_on_Windows7/blob/c7080bfe5d45311ea679a291d7c67f6c38d1d345/docs/distribution.md).
+          Final source and notice availability must be resolved before publication.
+
+          SHA-256 (original ZIP bytes, filenames changed only):
+          NOTES
+          while read -r variant digest; do
+            src="candidates/Umi-OCR-Win7-x64-PP-OCRv6-$variant-CPU-Offline-source-separated-candidate.zip"
+            name="Umi-OCR-Win7-x64-GUI-PP-OCRv6-$variant-CPU-Offline.zip"
+            printf '%s  %s\n' "$digest" "$src" | sha256sum -c
+            mv -- "$src" "dist/$name"
+            printf '\n- %s: %s\n' "$name" "$digest" >> release-notes.md
+          done <<'SUMS'
+          medium d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8
+          small a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00
+          tiny 92959f486bf962a9a51af013b0f34a75b73cba9c8ae6d3dcabbf7bc61eb1bc98
+          SUMS
+
+          existing="$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          test -z "$existing"
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)' >/dev/null
+          gh release create "$TAG" dist/*.zip \
+            --draft --prerelease --latest=false \
+            --target "$BINARY_COMMIT" \
+            --title "Umi-OCR 2.1.5 Win7 GUI - PP-OCRv6 RC1" \
+            --notes-file release-notes.md
+
+          gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\")" > release.json
+          jq -e --arg commit "$BINARY_COMMIT" '.draft == true and .prerelease == true and .target_commitish == $commit and (.assets | length == 3) and ([.assets[].name] | sort == ["Umi-OCR-Win7-x64-GUI-PP-OCRv6-medium-CPU-Offline.zip","Umi-OCR-Win7-x64-GUI-PP-OCRv6-small-CPU-Offline.zip","Umi-OCR-Win7-x64-GUI-PP-OCRv6-tiny-CPU-Offline.zip"])' release.json >/dev/null
+          for file in dist/*.zip; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            size="$(stat -c %s "$file")"
+            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" 'any(.assets[]; .name == $name and .digest == $digest and .size == $size and .state == "uploaded")' release.json >/dev/null
+          done
+          jq '{id,html_url,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{name,size,digest,state}]}' release.json
