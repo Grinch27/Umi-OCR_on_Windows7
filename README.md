@@ -1,18 +1,18 @@
 # Umi-OCR Win7 x64 离线包
 
-Umi-OCR 2.1.5 的 Windows 7 SP1 x64 CPU 离线发行包。仅使用 PP-OCRv6 medium 检测和识别。计划发行的离线 ZIP 包含启动器、Python、Qt、模型、字体和测试文书，可完整解压后启动。
+Umi-OCR 2.1.5 的 Windows 7 SP1 x64 CPU 离线发行包。仅使用 PP-OCRv6，分别构建 medium、small、tiny 三个独立 CPU 离线版本，每个 ZIP 仅含所选型号的 DET/REC 及对应字典、共用方向分类模型。候选离线 ZIP 包含启动器、Python、Qt、模型、字体和测试文书，可完整解压后启动。
 
 ## 下载和使用
 
-1. 新仓库暂未提供重新打包的离线 ZIP；构建方式见 [构建说明](docs/build.md)，后续发行资产以本仓库 [Releases](https://github.com/Grinch27/Umi-OCR_on_Windows7/releases) 为准。
+1. 三个工程候选 ZIP 已由 [Run 47979741911](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911) 构建，可从 [候选 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911/artifacts/16131618812) 获取。候选包不是正式 Release；Win7 实机及再分发条件仍待确认。正式发行以本仓库 [Releases](https://github.com/Grinch27/Umi-OCR_on_Windows7/releases) 为准。
 2. 目标系统为 Windows 7 SP1 x64，v6 引擎需要支持 AVX2 的处理器。将 ZIP 完整解压到可写目录，例如 `C:\UmiOCR`，然后双击 `Umi-OCR.exe`。
-3. 在「文档识别」选择 `Test\Sample.pdf`，开始识别。在生成的双层 PDF 中搜索「示0101民初1234号」或「18320.50元」，再试复制一行。
+3. 在「文档识别」选择 `Test\Sample.pdf`，开始识别。在生成的双层 PDF 中搜索「中华人民共和国」，再试复制一行。
 
-默认 2 个 CPU 线程、300 DPI、检测最长边 2880，并保留空白页。双层 PDF 另存为新文件，追加不可见文字层。若启动时提示缺少 Universal CRT，参见[离线使用说明](docs/offline-readme-zh-CN.txt)中的备用更新步骤。
+默认 2 个 CPU 线程、300 DPI、检测最长边 2880，并保留空白页。双层 PDF 另存为新文件，追加不可见文字层。若启动时提示缺少 Universal CRT，参见[离线使用说明](docs/offline-readme-zh-CN.txt)中的 UCRT 说明（候选包不附带 KB2999226）。
 
 ## 版本和验证
 
-Linux 离线测试处理 30 页，渲染像素、原始压缩图像流和页面内容流通过对照。Windows x64 OCR 引擎通过 PE 静态检查。上述为迁移前的历史测试记录，不代表新仓库已经完成整包构建或验收。
+Linux 离线测试处理 30 页，渲染像素、原始压缩图像流和页面内容流通过对照。Windows x64 OCR 引擎通过 PE 静态检查。上述为迁移前的历史测试记录。新仓库 Run 47979741911 已完成三型号组包，随包 Python 3.8.10、PyMuPDF 1.24.11、Qt 5.15.2 导入，英文和中文样本 CPU OCR，以及 Qt 离屏 OpenGL 上下文诊断均通过。详见 [证据 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911/artifacts/16131873247)。现代 Windows Runner 的结果不等同于 Win7 GUI 或双层 PDF 实机验收。
 
 - [验收报告](docs/verification.md)
 - [构建和源码恢复](docs/build.md)
