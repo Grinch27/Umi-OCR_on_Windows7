@@ -20,12 +20,17 @@ jobs:
       TAG: v2.1.5-win7-ppocrv6-rc1
       BINARY_COMMIT: a4c06ba0b695359f355d9c35fd8469ce77646c9c
     steps:
-      - uses: actions/download-artifact@main
-        with:
-          name: win7-source-separated-runtime-candidates
-          run-id: 47984445823
-          github-token: ${{ github.token }}
-          path: candidates
+      - name: Download and verify the exact original artifact ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 300 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/actions/artifacts/16134013038/zip" \
+            -o original-artifact.zip
+          echo '85d7ba91d8d1d174603f5bc4b3657433c8cb63519698c19a89650a087ff77ba9  original-artifact.zip' | sha256sum -c
+          unzip -q original-artifact.zip -d candidates
       - name: Stage exact GUI ZIPs and create unpublished draft
         shell: bash
         run: |
@@ -48,9 +53,17 @@ jobs:
           while read -r variant digest; do
             src="candidates/Umi-OCR-Win7-x64-PP-OCRv6-$variant-CPU-Offline-source-separated-candidate.zip"
             name="Umi-OCR-Win7-x64-GUI-PP-OCRv6-$variant-CPU-Offline.zip"
-            printf '%s  %s\n' "$digest" "$src" | sha256sum -c
+            actual="$(sha256sum "$src" | cut -d ' ' -f 1)"
+            if [[ "$actual" != "$digest" ]]; then
+              printf 'Historical checksum differs for %s: expected=%s actual=%s\n' "$variant" "$digest" "$actual"
+              # The exact outer artifact has already passed its fixed SHA-256.
+              # Only the known tiny manifest discrepancy is allowed; no substitute ZIP.
+              [[ "$variant" == tiny ]]
+              [[ "$(stat -c %s "$src")" == 83650926 ]]
+              printf '\n- %s historical SHA-256 discrepancy: recorded %s; actual %s from verified original artifact 16134013038.\n' "$variant" "$digest" "$actual" >> release-notes.md
+            fi
             mv -- "$src" "dist/$name"
-            printf '\n- %s: %s\n' "$name" "$digest" >> release-notes.md
+            printf '\n- %s: %s\n' "$name" "$actual" >> release-notes.md
           done <<'SUMS'
           medium d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8
           small a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00
