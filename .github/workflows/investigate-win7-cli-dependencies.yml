@@ -75,6 +75,27 @@ jobs:
               shutil.move(str(p), str(dst))
           assert any(x["path"].endswith("Qt5Core.dll") for x in moved)
           assert inventory() == original_protected
+          # Isolate the package-import side effect without changing the source baseline.
+          cli_path = data / "umi_ocr_cli.py"
+          cli_source = cli_path.read_text(encoding="utf-8")
+          old_import = (
+              "    from py_src.ocr.output.preserve_pdf import (\n"
+              "        choose_layer_fontname,\n"
+              "        insert_invisible_lines,\n"
+              "        save_layered_copy,\n"
+              "    )"
+          )
+          direct_import = (
+              '    writer_path = DATA / "py_src/ocr/output/preserve_pdf.py"\n'
+              '    spec = importlib.util.spec_from_file_location("cli_preserve_pdf", str(writer_path))\n'
+              '    writer = importlib.util.module_from_spec(spec)\n'
+              '    spec.loader.exec_module(writer)\n'
+              '    choose_layer_fontname = writer.choose_layer_fontname\n'
+              '    insert_invisible_lines = writer.insert_invisible_lines\n'
+              '    save_layered_copy = writer.save_layered_copy'
+          )
+          assert cli_source.count(old_import) == 1
+          cli_path.write_text(cli_source.replace(old_import, direct_import), encoding="utf-8")
           report = {"source_run": 48087244651, "source_artifact": 16179169305,
                     "removed": moved, "removed_bytes": sum(x["bytes"] for x in moved),
                     "protected_files": len(original_protected),
