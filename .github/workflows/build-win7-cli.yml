@@ -1,4 +1,5 @@
-# Candidate only: keep the successful GUI runtime dependencies until measured.
+# Candidate only: apply the GUI file isolation proven in Run 48088080322.
+# Preserve CRT, notices and the unchanged PDF writer; verify all three variants.
 # Test on modern Windows, not actual Win7. Do not create or publish a Release.
 name: Build independent Win7 CLI candidates
 on:
@@ -36,6 +37,7 @@ jobs:
           import hashlib
           import os
           from pathlib import Path
+          import re
           import shutil
           import subprocess
           import zipfile
@@ -60,12 +62,47 @@ jobs:
           data = target / "UmiOCR-data"
           shutil.copyfile("cli/umi_ocr_cli.py", data / "umi_ocr_cli.py")
           (target / "Umi-OCR.exe").unlink()
+          qt = data / "site-packages/PySide2"
+          shiboken = data / "site-packages/shiboken2"
+          assert qt.is_dir()
+          crt = re.compile(r"^(?:msvcp|msvcr|vcruntime|concrt|vcamp|vccorlib|vcomp|ucrtbase|api-ms-win-crt|api-ms-win-core).*\.dll$", re.I)
+
+          def protected(path):
+              return (crt.match(path.name) or any(
+                  any(word in part.lower() for word in ("license", "licence", "copying", "notice", "copyright", "readme", "dist-info"))
+                  for part in path.relative_to(target).parts))
+
+          def inventory():
+              return {p.relative_to(target).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in target.rglob("*") if p.is_file() and protected(p)}
+
+          protected_before = inventory()
+          selected = set(qt.glob("Qt5*.dll")) | set(qt.glob("*.pyd")) | set(shiboken.glob("*.pyd"))
+          selected |= {qt / name for name in ("libEGL.dll", "libGLESv2.dll")}
+          for directory in (qt / "qml", qt / "plugins", data / "qt_res"):
+              if directory.is_dir():
+                  selected.update(p for p in directory.rglob("*") if p.is_file())
+          removed = []
+          quarantine = Path("quarantine").resolve()
+          for p in sorted(selected):
+              if not p.is_file() or protected(p):
+                  continue
+              rel = p.relative_to(target)
+              dst = quarantine / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              removed.append((rel.as_posix(), p.stat().st_size))
+              shutil.move(str(p), str(dst))
+          assert any(name.endswith("Qt5Core.dll") for name, _ in removed)
+          assert inventory() == protected_before
+          print("Isolated files:", len(removed), "uncompressed bytes:",
+                sum(size for _, size in removed), "CRT instances:",
+                sum(bool(crt.match(Path(name).name)) for name in protected_before))
           (target / "Umi-OCR-CLI.cmd").write_bytes(
               b'@echo off\r\n"%~dp0UmiOCR-data\\runtime\\python.exe" -X utf8 "%~dp0UmiOCR-data\\umi_ocr_cli.py" %*\r\nexit /b %errorlevel%\r\n'
           )
           (target / "CLI-README.txt").write_text(
               "Engineering candidate; not released or tested on actual Win7.\n"
-              "GUI launcher removed; original runtime components and notices retained.\n"
+              "GUI launcher and tested Qt GUI components omitted; CRT and notices retained.\n"
               "Usage: Umi-OCR-CLI.cmd image.png scan.pdf --output-dir output\n"
               "Images return JSON lines; PDFs create independent .layered.pdf files.\n"
               "Default 300 DPI, 2 threads. Existing output is not overwritten.\n"
@@ -85,17 +122,16 @@ jobs:
           import sys
 
           root = Path(sys.argv[1])
-          test_dir = Path(__file__).parent
+          test_dir = Path(__file__).parent / "\u6d4b\u8bd5 space"
+          test_dir.mkdir()
           data = root / "UmiOCR-data"
           sys.path.insert(0, str(data))
           import umi_ocr_cli as cli
           api = cli.load_api(2)
           import fitz
-          assert not any(name == "PySide2" or name.startswith("PySide2.") for name in sys.modules)
-          exe = data / "runtime/python.exe"
-          script = data / "umi_ocr_cli.py"
-          source = test_dir / "scan.pdf"
-          image = test_dir / "image.png"
+          assert not any(name.split(".")[0] in ("PySide2", "shiboken2") for name in sys.modules)
+          source = test_dir / "\u626b\u63cf.pdf"
+          image = test_dir / "\u56fe\u7247.png"
           with fitz.open(str(root / "Test/Sample.pdf")) as original:
               with fitz.open() as sample:
                   sample.insert_pdf(original, from_page=0, to_page=0)
@@ -105,10 +141,10 @@ jobs:
           original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
           output = test_dir / "output"
           def run(*args):
-              proc = subprocess.run(
-                  [str(exe), "-X", "utf8", str(script), *map(str, args)],
-                  cwd=test_dir, capture_output=True, encoding="utf-8", timeout=180,
-              )
+              command = ["Umi-OCR-CLI.cmd", *map(str, args)]
+              command_line = 'cmd.exe /d /s /c "' + subprocess.list2cmdline(command) + '"'
+              proc = subprocess.run(command_line, cwd=root, capture_output=True,
+                                    encoding="utf-8", timeout=180)
               print(proc.stdout, proc.stderr, flush=True)
               return proc
           proc = run(image, source, "--output-dir", output)
@@ -117,7 +153,7 @@ jobs:
           assert len(records) == 2 and all(record["code"] == 100 for record in records)
           expected = "\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd"
           assert expected in "".join("".join(b["text"].split()) for b in records[0]["data"])
-          layered = output / "scan.layered.pdf"
+          layered = output / (source.stem + ".layered.pdf")
           assert layered.is_file()
           with fitz.open(str(source)) as a, fitz.open(str(layered)) as b:
               assert len(a) == len(b) == 2
@@ -134,7 +170,7 @@ jobs:
           saved_hash = hashlib.sha256(layered.read_bytes()).hexdigest()
           assert run(source, "--output-dir", output).returncode != 0
           assert hashlib.sha256(layered.read_bytes()).hexdigest() == saved_hash
-          print("CLI image, PDF, blank page, source preservation and conflict: PASS")
+          print("TRIMMED_CLI: cmd, Unicode paths, image, PDF, blank page, source preservation and conflict: PASS")
           ''', encoding="utf-8")
           subprocess.run([str(data / "runtime/python.exe"), "-X", "utf8", str(test_script), str(target)], check=True, timeout=600)
           dist = Path("dist")
