@@ -1,6 +1,16 @@
 # 发行候选、对应源码与 Win7 实机入口
 
-## 当前可用工程候选
+## 当前优先工程候选（非正式 Release）
+
+- [最新同 Run 三个独立运行 ZIP](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16134013038)
+- [最新共用对应源码候选](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235)
+- [最新组包及许可证清单](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133803372)
+- [最新 GUI 证据](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133879104)
+- [最新 OCR/PDF 证据](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47986767199/artifacts/16134427942)
+
+medium / small / tiny 分别为 122585704、93031488、83650926 bytes。各 ZIP 独立运行，不依赖源码资产。Win7 实机及公开再分发资格仍待确认。以下旧候选仅供追溯。
+
+## 历史工程候选（旧引擎）
 
 - [源码分离运行包（medium / small / tiny）](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983318033/artifacts/16133538480)
 - [对应源码候选及 SHA256SUMS.txt](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983318033/artifacts/16133791095)
@@ -19,7 +29,7 @@ Qt 5.15.2 全量官方源码、PySide2/Shiboken2 5.15.2.1 官方源码及 Avafly
 - PySide2 官方 Windows amd64 Wheel SHA-256 af6b263fe63ba6dea7eaebae80aa7b291491fe66f4f0057c0aafe780cc83da9d。
 - shiboken2 官方 Windows amd64 Wheel SHA-256 a0d0fdeb12b72c8af349b9642ccc67afd783dca449309f45e78cda50272fd6b7。
 
-实际 Qt 5.15.2 源码文件清单存在 qtlottie/LICENSE.GPL3、qtlottie/LICENSE.GPL3-EXCEPT、qtquicktimeline/LICENSE.GPL2、qtquicktimeline/LICENSE.GPL3、qtvirtualkeyboard/LICENSE.GPL3，未见这三个模块根目录的 LGPL 文件。运行包中也确有对应插件 DLL。不能统一宣称全套 Qt 都是 LGPL。需按具体源码头部、模块使用/分发关系及适用 GPL 条款确认，未确认前不公开发行，也不无依据删除模块。Qt PDF/PDFium 源码及许可证存在于 qtwebengine，不能仅提供 qtbase。新 staging 工作流从固定源码归档提取相关实际许可证文本到运行 ZIP 的 Licenses/Qt-Notices；新流程运行结果待验证。
+实际 Qt 5.15.2 源码文件清单存在 qtlottie/LICENSE.GPL3、qtlottie/LICENSE.GPL3-EXCEPT、qtquicktimeline/LICENSE.GPL2、qtquicktimeline/LICENSE.GPL3、qtvirtualkeyboard/LICENSE.GPL3，未见这三个模块根目录的 LGPL 文件。运行包中也确有对应插件 DLL。不能统一宣称全套 Qt 都是 LGPL。需按具体源码头部、模块使用/分发关系及适用 GPL 条款确认，未确认前不公开发行，也不无依据删除模块。Qt PDF/PDFium 源码及许可证存在于 qtwebengine，不能仅提供 qtbase。新 staging 工作流从固定源码归档提取相关实际许可证文本到运行 ZIP 的 Licenses/Qt-Notices；该流程已在 Run 47984445823 成功，最新许可证清单包含 77 个路径；完整第三方归属通知仍待确认。
 
 Microsoft CRT DLL 包括 msvcp140、vcruntime140、ucrtbase 等，其中部分与官方 Qt Wheel 匹配。根据 [Microsoft Redistribute Visual C++ Files](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)，分发须符合 Visual Studio 软件许可及相应 REDIST 清单；Wheel 匹配不能证明当前发行者具备再分发资格。未附带 KB2999226 MSU。不得以最新版不支持 Win7 的 VC Runtime 替换历史兼容库。
 
@@ -33,7 +43,13 @@ Avafly v0.3.1 [源码及 Release](https://github.com/Avafly/PaddleOCR-ncnn-CPP/r
 
 ## Win7 SP1 x64 实机验收
 
-目标机必须支持 AVX2，具备必要 UCRT，使用兼容的显示驱动。先选择一个上述候选运行 ZIP：
+目标机为 Win7 SP1 x64，CPU 与操作系统须支持 AVX/AVX2；`tools/build-win7.sh` 的 ncnn 编译还显式启用 F16C/FMA，按三者均具备准备测试机（尚未对每条指令的实际执行路径做验证）。使用兼容显示驱动，并满足以下系统运行依赖：
+
+- [Python 3.8 Windows 文档](https://docs.python.org/id/3.8/using/windows.html#the-embeddable-package) 明确 Win7 需要 KB2533623 所提供的 DLL 加载功能；若已由后续更新提供等效 API，无需强制安装旧补丁。`AddDllDirectory`、`SetDefaultDllDirectories` 的 Win7 适用条件见 [Microsoft API 文档](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-adddlldirectory)。
+- [Microsoft UCRT 部署说明](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment) 推荐系统级 UCRT（初始更新 KB2999226）；Win7 的应用本地 UCRT 需要对应 APISet 转发 DLL，不能仅凭 shiboken2 子目录存在 ucrtbase.dll 判定可在无系统 UCRT 的 Win7 上启动。Windows 10/11 始终使用系统 UCRT，故现代 Runner 测试不能覆盖这一差异。现有候选不自动安装系统更新。
+- [Qt 5.15 支持平台](https://doc.qt.io/archives/qt-5.15/supported-platforms.html) 包含 Win7；Qt Quick 2 仍需适用的 OpenGL ES 2.0、ANGLE/DirectX 或替代渲染后端。保留现有自动后端逻辑，真实图形环境仍待验收。
+
+先选择本文顶部最新候选运行 ZIP：
 
 1. 解压外层 Artifact，再单独完整解压所选型号 ZIP 到普通用户可写目录，例如 C:\UmiOCR。
 2. 断开网络后双击 Umi-OCR.exe，确认主窗口完整显示且可操作。
@@ -49,7 +65,7 @@ Win7 实机不具备时只能标记待验收，不能将 Windows 2025 Runner 结
 
 这支持后续测试最小删除的方向，但不能证明运行时所有可达功能都不依赖这些模块。原始正式运行包保持不变；若实施裁减，应对新候选验证关键 GUI 页面、系统输入法、OCR/文档识别及 PDF 输出，不仅比较主窗口标题。裁减不能替代剩余组件的发行义务。
 
-实际 medium 的 19 个匹配 CRT 文件实例：
+历史 medium 的 19 个较窄范围 CRT 匹配实例（最新完整口径为下文 23 个）：
 - CPython runtime 内 vcruntime140.dll 和 vcruntime140_1.dll：14.28.29913.0（2 个）。
 - PySide2 和 shiboken2 内 concrt140、msvcp140、msvcp140_1、msvcp140_2、msvcp140_codecvt_ids、vcomp140、vcruntime140、vcruntime140_1：14.24.28127.4（16 个）。
 - shiboken2 内 ucrtbase.dll：10.0.14393.795（1 个）。
@@ -81,8 +97,8 @@ Qt 完整源码中还存在 qt_attribution.json，例如 qtbase 40 个、qtweben
 
 [Run 47986767199](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47986767199)（验证 Commit `4a803c3ca9c8a80e961289de5c0453d32433dced`）的 layered Job 147209004188 成功；三个型号各 1914 个运行文件与同 Run 原始包完全一致（排除 Licenses 和根中文说明）。新引擎 SHA-256 为 74a1087b2b697d0606b82eba672d2b1421f02b8f175d9cfa42337aa61bd2d784。三型号实际 OCR、300 DPI Layered PDF、中文搜索、原页面内容流、144 DPI 像素、原已压缩图像流、非嵌入 Identity-H/ToUnicode 文字层及 Unicode 补充平面通过。输出分别为 12546、12531、12544 bytes，合成 Unicode 输出各 1553 bytes。正式 PDF Writer 不变。GUI 已由正式 Run 验证，独立验证的 GUI Job 在 push 时按设计跳过。均为现代 Windows 实测，Win7 实机未验收。
 
-最新 staging 清单确认每型号 101 个纳入比对的 Qt/PySide 原生文件匹配固定官方 Wheel；新增 Qt-Notices 含 77 个许可证路径，包括 PDFium/LICENSE。该清单不等于完整实际第三方归属通知或对应构建配置证明。PyMuPDF/MuPDF 对应固定源码列入 source-inventory.json；需确认完整源码、修改、构建脚本及适用 AGPL 分发条件。
+最新 staging 清单确认每型号 101 个纳入比对的 Qt/PySide 原生文件匹配固定官方 Wheel；新增 Qt-Notices 含 77 个许可证路径，包括 PDFium/LICENSE。该清单不等于完整实际第三方归属通知或对应构建配置证明。PyMuPDF/MuPDF 对应固定源码列入 source-inventory.json。进一步核对 [PyMuPDF 1.24.11 固定标签 setup.py](https://github.com/pymupdf/PyMuPDF/blob/1.24.11/setup.py)：默认 MuPDF 下载 URL 正是 mupdf-1.24.10-source.tar.gz，支持使用本地 mupdf.tgz 或 PYMUPDF_SETUP_MUPDF_BUILD 指定源码，并包含 Windows 构建入口。这支持版本级对应关系，但仍需确认实际 Wheel 构建配置、修改、完整源码、构建脚本及适用 AGPL 分发条件。
 
-CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcruntime/msvcp/concrt/vcamp/vccorlib/vcomp/ucrtbase 文件名识别出 23 个实例。此前 19 个是较窄的匹配范围，另有 PySide2 和 shiboken2 各一份 vcamp140.dll、vccorlib140.dll；四份的 PE 固定文件版本均为 14.24.28127.4。当前计数为 runtime 14.28.29913.0（2）、PySide2/shiboken2 14.24.28127.4（20）、ucrtbase 10.0.14393.795（1）。这些文件存在不表示已确定全部为运行所需；也不表示发行者已具备再分发资格。参考 [Microsoft DLL 说明](https://learn.microsoft.com/en-us/cpp/windows/determining-which-dlls-to-redistribute) 和 [VS2019 REDIST 清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)。
+CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcruntime/msvcp/concrt/vcamp/vccorlib/vcomp/ucrtbase 文件名识别出 23 个实例。此前 19 个是较窄的匹配范围，另有 PySide2 和 shiboken2 各一份 vcamp140.dll、vccorlib140.dll；四份的 PE 固定文件版本均为 14.24.28127.4。当前计数为 runtime 14.28.29913.0（2）、PySide2/shiboken2 14.24.28127.4（20）、ucrtbase 10.0.14393.795（1）。这些文件存在不表示已确定全部为运行所需；也不表示发行者已具备再分发资格。VS2019 REDIST 对 VC/redist 目录中的非例外未修改文件提供有条件分发许可；实际文件来源及发行者许可证仍需确认，不能把文件名匹配视为资格证明。参考 [Microsoft DLL 说明](https://learn.microsoft.com/en-us/cpp/windows/determining-which-dlls-to-redistribute) 和 [VS2019 REDIST 清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)。
 
 不裁减可选 Qt 模块、不替换 CRT、不重新编译已成功的引擎。正式 Release 仍受 Win7 实机、实际发行资格、Qt/PDFium 通知、对应源码完整性及模型转换来源约束。工程候选不能作为已获公开分发许可的发行物。
