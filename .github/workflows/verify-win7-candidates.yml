@@ -61,11 +61,10 @@ jobs:
           sys.path.insert(0, str(Path.cwd()))
           import main
           main.initRuntimeEnvironment()
-          sys.path.insert(0, str(Path.cwd() / "py_src"))
           sys.path.insert(0, str(Path.cwd() / "py_src/imports"))
           import fitz
           from PySide2 import QtCore
-          from ocr.output.output_pdf_layered import OutputPdfLayered
+          from py_src.ocr.output.output_pdf_layered import OutputPdfLayered
 
           def digest(data):
               return hashlib.sha256(data).hexdigest()
