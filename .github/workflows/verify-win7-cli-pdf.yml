@@ -1,0 +1,137 @@
+# Focused PDF geometry/mixed-content test against the exact trimmed tiny ZIP.
+# Modern Windows only; no build, release, or CRT changes.
+name: Verify trimmed CLI PDF geometry
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-win7-cli-pdf.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  geometry:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-CLI-PP-OCRv6-tiny-CPU-Offline-candidate
+          run-id: 48088802041
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Test rotated, cropped and mixed PDFs with the shipped CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import subprocess
+          import zipfile
+
+          source, = Path("candidates").glob("*.zip")
+          with source.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == "08743fbc3cf5b4e74149bc92521b15ed75d416b24a9b8f7d5bb78d0988b9ce6f"
+          work = Path("work").resolve()
+          with zipfile.ZipFile(source) as archive:
+              archive.extractall(work)
+          root, = work.iterdir()
+          data = root / "UmiOCR-data"
+          evidence = Path("evidence").resolve()
+          evidence.mkdir()
+          test = evidence / "verify.py"
+          test.write_text(r'''
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path(sys.argv[1])
+          evidence = Path(__file__).parent
+          data = root / "UmiOCR-data"
+          sys.path.insert(0, str(data))
+          import umi_ocr_cli as cli
+          cli.load_api(2)
+          import fitz
+
+          expected = "\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd"
+          marker = "EXISTING TEXT 123"
+          with fitz.open(str(root / "Test/Sample.pdf")) as original:
+              pix = original[0].get_pixmap(dpi=300, alpha=False)
+              image = pix.tobytes("png")
+              w, h = original[0].rect.width, original[0].rect.height
+          src = evidence / "geometry-input.pdf"
+          out = evidence / "output"
+          with fitz.open() as doc:
+              # Page rotation 90, inverse image rotation: upright visual text.
+              page = doc.new_page(width=h + 40, height=w + 40)
+              page.insert_image(fitz.Rect(20, 20, h + 20, w + 20), stream=image, rotate=90)
+              page.set_rotation(90)
+              # Nonzero CropBox origin, with the image wholly within the crop.
+              page = doc.new_page(width=w + 80, height=h + 80)
+              page.insert_image(fitz.Rect(40, 40, w + 40, h + 40), stream=image)
+              page.set_cropbox(fitz.Rect(20, 25, w + 60, h + 55))
+              # Scanned image plus native selectable text in a separate area.
+              page = doc.new_page(width=max(w + 40, 260), height=h + 120)
+              page.insert_image(fitz.Rect(20, 20, w + 20, h + 20), stream=image)
+              page.insert_text(fitz.Point(24, h + 70), marker, fontsize=14)
+              # Native text only must not receive a duplicate OCR layer.
+              page = doc.new_page()
+              page.insert_text(fitz.Point(50, 50), marker, fontsize=14)
+              doc.save(str(src))
+          before = hashlib.sha256(src.read_bytes()).hexdigest()
+          command = ["Umi-OCR-CLI.cmd", str(src), "--output-dir", str(out)]
+          command_line = 'cmd.exe /d /s /c "' + subprocess.list2cmdline(command) + '"'
+          proc = subprocess.run(command_line, cwd=root, capture_output=True, encoding="utf-8", timeout=240)
+          (evidence / "cli.log").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
+          print(proc.stdout, proc.stderr, flush=True)
+          proc.check_returncode()
+          result = out / "geometry-input.layered.pdf"
+          report = []
+          with fitz.open(str(src)) as a, fitz.open(str(result)) as b:
+              assert len(a) == len(b) == 4
+              for i, (x, y) in enumerate(zip(a, b)):
+                  old = [a.xref_stream(ref) for ref in x.get_contents()]
+                  new = [b.xref_stream(ref) for ref in y.get_contents()]
+                  text = y.get_text()
+                  hits = y.search_for(expected)
+                  record = {
+                      "page": i + 1, "rotation": x.rotation,
+                      "cropbox": list(x.cropbox), "text": text,
+                      "geometry_equal": (x.rect, x.mediabox, x.cropbox, x.rotation) == (y.rect, y.mediabox, y.cropbox, y.rotation),
+                      "pixels_equal": x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples,
+                      "content_preserved": new[:len(old)] == old,
+                      "search_hits": [list(hit) for hit in hits],
+                      "hits_in_page": all((hit * y.rotation_matrix) in y.rect for hit in hits),
+                      "ocr_found": expected in "".join(text.split()),
+                      "native_text_count": "".join(text.split()).count("".join(marker.split())),
+                  }
+                  report.append(record)
+                  print(json.dumps(record, ensure_ascii=True), flush=True)
+          (evidence / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+          for row in report:
+              assert row["geometry_equal"] and row["pixels_equal"] and row["content_preserved"], row
+          for row in report[:3]:
+              assert row["ocr_found"] and row["search_hits"] and row["hits_in_page"], row
+          assert report[2]["native_text_count"] == 1, report[2]
+          assert report[3]["native_text_count"] == 1 and not report[3]["ocr_found"], report[3]
+          print("CLI_PDF_GEOMETRY: PASS", flush=True)
+          ''', encoding="utf-8")
+          proc = subprocess.run([str(data / "runtime/python.exe"), "-X", "utf8", str(test), str(root)],
+                                capture_output=True, encoding="utf-8", timeout=420)
+          (evidence / "test.log").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
+          print(proc.stdout, proc.stderr, flush=True)
+          proc.check_returncode()
+          PY
+      - name: Upload focused PDF evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-cli-trimmed-pdf-geometry-evidence
+          path: evidence/
+          if-no-files-found: warn
