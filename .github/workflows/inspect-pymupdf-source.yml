@@ -1,0 +1,95 @@
+# Inspect pinned PyMuPDF sdist and MuPDF sources only, without building.
+# Archive presence and default build scripts do not prove historical compiler options.
+name: Inspect PyMuPDF corresponding source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-pymupdf-source.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Inspect fixed upstream archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import collections
+          import hashlib
+          import json
+          from pathlib import Path, PurePosixPath
+          import shutil
+          import tarfile
+          import urllib.request
+
+          evidence = Path("evidence")
+          def save(name, data):
+              (evidence / name).write_text(json.dumps(data, indent=2), encoding="utf-8")
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          with urllib.request.urlopen("https://pypi.org/pypi/PyMuPDF/1.24.11/json", timeout=60) as response:
+              meta = json.load(response)
+          sdist, = [x for x in meta["urls"] if x["packagetype"] == "sdist"]
+          p = Path("PyMuPDF-1.24.11.tar.gz")
+          m = Path("mupdf-1.24.10-source.tar.gz")
+          for url, path, digest in (
+              (sdist["url"], p, "6e45e57f14ac902029d4aacf07684958d0e58c769f47d9045b2048d0a3d20155"),
+              ("https://mupdf.com/downloads/archive/mupdf-1.24.10-source.tar.gz", m, "939285b5f97caf770fd46cbe7e6cc3a695ab19bb5bfaf5712904549cef390b7b"),
+          ):
+              with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as out:
+                  shutil.copyfileobj(response, out)
+              assert sha(path) == digest
+              print("SOURCE", path, path.stat().st_size, digest, flush=True)
+          def inspect(path, label, extract):
+              rows, selected, third = [], {}, collections.Counter()
+              with tarfile.open(path, "r|gz") as tar:
+                  for member in tar:
+                      parts = PurePosixPath(member.name).parts
+                      if not member.isfile() or len(parts) < 2:
+                          continue
+                      rel = "/".join(parts[1:])
+                      rows.append({"path": rel, "bytes": member.size})
+                      if len(parts) >= 4 and parts[1] == "thirdparty":
+                          third[parts[2]] += 1
+                      if rel == "mupdf.tgz" and label == "pymupdf":
+                          with Path("embedded-mupdf.tgz").open("wb") as out:
+                              shutil.copyfileobj(tar.extractfile(member), out)
+                          selected[rel] = {"bytes": member.size, "sha256": sha(Path("embedded-mupdf.tgz"))}
+                      elif rel in extract or (len(parts) <= 4 and parts[-1].upper().startswith(("LICENSE", "COPYING", "NOTICE"))):
+                          data = tar.extractfile(member).read()
+                          selected[rel] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                                           "git_blob": hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()}
+                          dest = evidence / label / rel
+                          dest.parent.mkdir(parents=True, exist_ok=True)
+                          dest.write_bytes(data)
+              save(label + "-members.json", rows)
+              save(label + "-selected.json", selected)
+              return {"files": len(rows), "selected": selected, "thirdparty_counts": dict(third),
+                      "missing_requested": sorted(extract - set(selected))}
+          a = inspect(p, "pymupdf", {"setup.py", "pyproject.toml", "pipcl.py", "scripts/gh_release.py", "COPYING"})
+          b = inspect(m, "mupdf", {"COPYING", "Makefile", "scripts/mupdfwrap.py", "scripts/wrap/__main__.py", "include/mupdf/fitz/version.h", "platform/win32/mupdf.sln"})
+          embedded = Path("embedded-mupdf.tgz")
+          result = {"pymupdf": a, "mupdf": b, "embedded_exists": embedded.exists(),
+                    "embedded_matches_standalone": sha(embedded) == sha(m) if embedded.exists() else None}
+          if embedded.exists() and not result["embedded_matches_standalone"]:
+              c = inspect(embedded, "embedded-mupdf", {"COPYING", "include/mupdf/fitz/version.h"})
+              result["embedded"] = c
+          save("summary.json", result)
+          print("SOURCE SUMMARY", json.dumps({"sdist_files": a["files"], "mupdf_files": b["files"],
+                "embedded_matches_standalone": result["embedded_matches_standalone"],
+                "embedded": a["selected"].get("mupdf.tgz"),
+                "sdist_missing": a["missing_requested"], "mupdf_missing": b["missing_requested"],
+                "thirdparty_counts": b["thirdparty_counts"]}), flush=True)
+          PY
+      - uses: actions/upload-artifact@main
+        if: always()
+        with:
+          name: win7-pymupdf-source-evidence
+          path: evidence/
+          if-no-files-found: error
