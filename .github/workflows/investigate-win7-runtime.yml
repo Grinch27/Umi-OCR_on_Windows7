@@ -124,7 +124,7 @@ jobs:
                           symbols = [i.name.decode("ascii", errors="replace") if i.name
                                      else f"ordinal:{i.ordinal}" for i in item.imports]
                           record[kind].setdefault(dll, []).extend(symbols)
-                  objdlls = sorted(set(re.findall(r"DLL Name:\\s*(\\S+)", command.stdout, re.I)))
+                  objdlls = sorted(set(re.findall(r"DLL Name:\s*(\S+)", command.stdout, re.I)))
                   pe_dlls = sorted(set(record["normal"]) | set(record["delay"]))
                   comparison = {"path": old["path"], "old_warnings": len(old["warnings"]),
                                 "warnings": record["warnings"], "old_normal_symbols": sum(map(len, old["normal"].values())),
