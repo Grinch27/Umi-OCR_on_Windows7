@@ -1,0 +1,230 @@
+# One-off staging and GUI launch validation of existing engineering candidates.
+# Source/version correspondence and license eligibility remain review items; no release is published.
+name: Stage Win7 source assets and verify GUI
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stage-win7-candidates.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@main
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-v6-gui-candidates
+          run-id: 47979741911
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Acquire fixed upstream source and wheel references
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p shared-sources wheels evidence dist
+          curl -fL --retry 2 --max-time 600 -o shared-sources/qt-everywhere-src-5.15.2.tar.xz https://download.qt.io/archive/qt/5.15/5.15.2/single/qt-everywhere-src-5.15.2.tar.xz
+          curl -fL --retry 2 --max-time 120 -o shared-sources/pyside-setup-opensource-src-5.15.2.1.tar.gz https://download.qt.io/official_releases/QtForPython/pyside2/PySide2-5.15.2.1-src/pyside-setup-opensource-src-5.15.2.1.tar.gz
+          (cd shared-sources && sha256sum -c <<'SUMS'
+          3a530d1b243b5dec00bc54937455471aaa3e56849d2593edb8ded07228202240  qt-everywhere-src-5.15.2.tar.xz
+          91e78e4e3b31ebb0053c2e4f1029703e578615695450c0dd03072248d713b391  pyside-setup-opensource-src-5.15.2.1.tar.gz
+          SUMS
+          )
+          curl -fL --retry 2 --max-time 120 -o shared-sources/avafly-v0.3.1-source.tar.gz https://codeload.github.com/Avafly/PaddleOCR-ncnn-CPP/tar.gz/refs/tags/v0.3.1
+          python -m pip download --no-deps --only-binary=:all: --platform win_amd64 --python-version 38 --implementation cp --dest wheels PySide2==5.15.2.1 shiboken2==5.15.2.1
+          sha256sum wheels/* > evidence/wheel-sha256.txt
+          tar -tf shared-sources/qt-everywhere-src-5.15.2.tar.xz > evidence/qt-source-files.txt
+          tar -tf shared-sources/pyside-setup-opensource-src-5.15.2.1.tar.gz > evidence/pyside-source-files.txt
+          tar -tf shared-sources/avafly-v0.3.1-source.tar.gz > evidence/avafly-source-files.txt
+      - name: Stage shared source and runtime ZIP candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path, PurePosixPath
+          import shutil
+          import zipfile
+
+          shared = Path("shared-sources")
+          dist = Path("dist")
+          evidence = Path("evidence")
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+
+          expected = {
+              "medium": "59b110edf6e4be78fce05d2d8143a2f4ad419c6ce5c34813c3b8128bc90ac6aa",
+              "small": "bb1b2eb5271576e249231db84118b4ac517765749654ecad5ff2e44ad32c5175",
+              "tiny": "431bec38bdb287ee7c3eb7e7ca7c4260dd3ab70bc1aefc06d5b818efb9480bea",
+          }
+          wheel_files = {}
+          wheel_licenses = {}
+          for wheel in Path("wheels").glob("*.whl"):
+              with zipfile.ZipFile(wheel) as z:
+                  for name in z.namelist():
+                      p = PurePosixPath(name)
+                      if p.suffix.lower() in (".dll", ".pyd"):
+                          wheel_files.setdefault(p.name.lower(), []).append((name, hashlib.sha256(z.read(name)).hexdigest()))
+                      if not name.endswith("/") and ("license" in p.name.lower() or "notice" in p.name.lower()):
+                          wheel_licenses[f"{wheel.stem}/{name}"] = z.read(name)
+
+          inventory = []
+          copied_sources = {}
+          for variant, digest in expected.items():
+              archive = Path("candidates") / f"Umi-OCR-Win7-x64-PP-OCRv6-{variant}-CPU-Offline-candidate.zip"
+              assert sha(archive) == digest
+              output = dist / archive.name.replace("-candidate.zip", "-source-separated-candidate.zip")
+              with zipfile.ZipFile(archive) as zin, zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
+                  root, = {n.split("/")[0] for n in zin.namelist()}
+                  prefix = root + "/Licenses/"
+                  source_prefix = prefix + "Sources/"
+                  records = []
+                  model_hashes = {}
+                  for info in zin.infolist():
+                      name = info.filename
+                      if name.startswith(source_prefix):
+                          if info.is_dir():
+                              continue
+                          basename = PurePosixPath(name).name
+                          target = shared / basename
+                          with zin.open(info) as f:
+                              if target.exists():
+                                  assert hashlib.file_digest(f, "sha256").hexdigest() == sha(target), name
+                              else:
+                                  with target.open("wb") as g:
+                                      shutil.copyfileobj(f, g)
+                          copied_sources[basename] = sha(target)
+                          if basename.endswith(".txt"):
+                              zout.writestr(prefix + basename, target.read_bytes())
+                          continue
+                      if name in (prefix + "THIRD-PARTY-NOTICES.txt", prefix + "CANDIDATE-STATUS.txt", root + "/Readme-zh-CN.txt"):
+                          continue
+                      if info.is_dir():
+                          zout.writestr(info, b"")
+                          continue
+                      payload = zin.read(info)
+                      zout.writestr(info, payload)
+                      p = PurePosixPath(name)
+                      if p.suffix.lower() in (".dll", ".pyd") and ("/PySide2/" in name or "/shiboken2/" in name or p.name.startswith("Qt5")):
+                          h = hashlib.sha256(payload).hexdigest()
+                          matches = [n for n, d in wheel_files.get(p.name.lower(), []) if d == h]
+                          records.append({"path": name, "sha256": h, "matching_wheel_members": matches})
+                      if "/PPOCR-ncnn-CPU/models/" in name:
+                          model_hashes[p.name] = hashlib.sha256(payload).hexdigest()
+
+                  notices = Path("licenses/THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8-sig")
+                  notices = notices.replace("Licenses/Sources", "the companion Corresponding-Sources-candidate.zip")
+                  notices = notices.replace("in Sources.", "in the companion Corresponding-Sources-candidate.zip.")
+                  notices += "\nThis is an engineering candidate, not a public release. The companion archive contains fixed-version Qt and PySide sources; exact correspondence and redistribution terms remain under review.\n"
+                  zout.writestr(prefix + "THIRD-PARTY-NOTICES.txt", notices)
+                  zout.writestr(prefix + "CANDIDATE-STATUS.txt", "Engineering candidate. Original binary build: b51bb27ce01d71cb42353e3cda005ceb45938033. Source separation only; not Win7-tested or approved for distribution. Obtain the companion Corresponding-Sources-candidate.zip alongside these ZIPs. No source archive is required for runtime.\n")
+                  readme = Path("docs/offline-readme-zh-CN.txt").read_text(encoding="utf-8-sig").replace("medium", variant)
+                  zout.writestr(root + "/Readme-zh-CN.txt", readme.encode("utf-8-sig"))
+                  for name, data in wheel_licenses.items():
+                      zout.writestr(prefix + "Upstream-Wheel-Notices/" + name, data)
+              inventory.append({"variant": variant, "name": output.name, "bytes": output.stat().st_size,
+                                "sha256": sha(output), "qt_pyside_native": records,
+                                "model_sha256": model_hashes})
+              print(variant, output.stat().st_size, sha(output), flush=True)
+
+          (shared / "README.txt").write_text(
+              "Engineering corresponding-source candidate, not approved for public redistribution.\n"
+              "The original project-source.tar.gz corresponds to the actual binary build; the separate staging workflow changes only packaging materials.\n"
+              "Qt 5.15.2 full source and PySide2/Shiboken2 5.15.2.1 official source archives are included once; wheel matching evidence is in the staging evidence artifact.\n"
+              "PaddleOCR v6 models were obtained as ncnn conversions from Avafly v0.3.1, archive SHA256 42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7. This project did not reconvert the weights. Model-specific conversion provenance, applicable notices and all redistribution terms remain under review.\n"
+              "No source archive is needed to run the three independent GUI ZIPs.\n", encoding="utf-8")
+          (evidence / "staged-inventory.json").write_text(json.dumps(inventory, indent=2), encoding="utf-8")
+          (evidence / "source-inventory.json").write_text(json.dumps({p.name: sha(p) for p in shared.iterdir()}, indent=2), encoding="utf-8")
+          with zipfile.ZipFile(dist / "Corresponding-Sources-candidate.zip", "w", compression=zipfile.ZIP_STORED) as z:
+              for path in sorted(shared.iterdir()):
+                  z.write(path, path.name)
+          PY
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+      - name: Upload source staging evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-source-staging-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - name: Upload source-separated runtime candidates
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-source-separated-runtime-candidates
+          path: dist/Umi-OCR-*.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload companion source candidate
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-corresponding-sources-candidate
+          path: |
+            dist/Corresponding-Sources-candidate.zip
+            dist/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+  gui:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-v6-gui-candidates
+          run-id: 47979741911
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Launch original GUI and inspect candidate process windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path evidence,staged -Force | Out-Null
+          $results = @()
+          foreach ($variant in 'medium','small','tiny') {
+            $name = "Umi-OCR-Win7-x64-PP-OCRv6-$variant-CPU-Offline-candidate"
+            $zip = Join-Path $PWD "candidates/$name.zip"
+            $directory = Join-Path $PWD "staged/$variant"
+            Expand-Archive -LiteralPath $zip -DestinationPath $directory
+            $root = Join-Path $directory $name
+            $exe = Join-Path $root 'Umi-OCR.exe'
+            $launcher = Start-Process -FilePath $exe -WorkingDirectory $root -PassThru
+            $observations = @()
+            $window = $null
+            try {
+              for ($attempt = 0; $attempt -lt 15; $attempt++) {
+                Start-Sleep -Seconds 2
+                $owned = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) })
+                $windows = @($owned | ForEach-Object {
+                  $proc = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+                  if ($proc) {
+                    [PSCustomObject]@{ pid = $proc.Id; name = $proc.ProcessName; title = $proc.MainWindowTitle; handle = $proc.MainWindowHandle.ToInt64(); responding = $proc.Responding }
+                  }
+                })
+                $observations += [PSCustomObject]@{ attempt = $attempt; windows = $windows }
+                $window = $windows | Where-Object { $_.handle -ne 0 -and $_.title -match 'Umi.?OCR' -and $_.responding } | Select-Object -First 1
+                if ($window) { break }
+              }
+              $results += [PSCustomObject]@{ variant = $variant; main_window_observed = [bool]$window; window = $window; observations = $observations; launcher_pid = $launcher.Id }
+              $results[-1] | ConvertTo-Json -Depth 8 | Write-Output
+              Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.log' | ForEach-Object {
+                $relative = $_.FullName.Substring($root.Length).TrimStart('\').Replace('\','_')
+                Copy-Item -LiteralPath $_.FullName -Destination "evidence/$variant-$relative"
+              }
+            } finally {
+              Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            }
+          }
+          $results | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 evidence/gui-launch.json
+          if (@($results | Where-Object { -not $_.main_window_observed }).Count -gt 0) { exit 1 }
+      - name: Upload real GUI launch evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-gui-launch-evidence
+          path: evidence/
+          if-no-files-found: warn
