@@ -4,7 +4,7 @@ Umi-OCR 2.1.5 的 Windows 7 SP1 x64 CPU 离线发行包。仅使用 PP-OCRv6，�
 
 ## 下载和使用
 
-1. 三个工程候选 ZIP 已由 [Run 47979741911](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911) 构建，可从 [候选 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911/artifacts/16131618812) 获取。候选包不是正式 Release；Win7 实机及再分发条件仍待确认。正式发行以本仓库 [Releases](https://github.com/Grinch27/Umi-OCR_on_Windows7/releases) 为准。
+1. 三个工程候选 ZIP 已由 [Run 47979741911](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911) 构建，并在 [Run 47983318033](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983318033) 分离共用源码。可下载 [三个独立运行 ZIP](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983318033/artifacts/16133538480) 和 [共用源码候选](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983318033/artifacts/16133791095)。候选包不是正式 Release；Win7 实机及再分发条件仍待确认。正式发行以本仓库 [Releases](https://github.com/Grinch27/Umi-OCR_on_Windows7/releases) 为准。
 2. 目标系统为 Windows 7 SP1 x64，v6 引擎需要支持 AVX2 的处理器。将 ZIP 完整解压到可写目录，例如 `C:\UmiOCR`，然后双击 `Umi-OCR.exe`。
 3. 在「文档识别」选择 `Test\Sample.pdf`，开始识别。在生成的双层 PDF 中搜索「中华人民共和国」，再试复制一行。
 
@@ -12,8 +12,9 @@ Umi-OCR 2.1.5 的 Windows 7 SP1 x64 CPU 离线发行包。仅使用 PP-OCRv6，�
 
 ## 版本和验证
 
-Linux 离线测试处理 30 页，渲染像素、原始压缩图像流和页面内容流通过对照。Windows x64 OCR 引擎通过 PE 静态检查。上述为迁移前的历史测试记录。新仓库 Run 47979741911 已完成三型号组包，随包 Python 3.8.10、PyMuPDF 1.24.11、Qt 5.15.2 导入，英文和中文样本 CPU OCR，以及 Qt 离屏 OpenGL 上下文诊断均通过。详见 [证据 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911/artifacts/16131873247)。现代 Windows Runner 的结果不等同于 Win7 GUI 或双层 PDF 实机验收。
+Linux 离线测试处理 30 页，渲染像素、原始压缩图像流和页面内容流通过对照。Windows x64 OCR 引擎通过 PE 静态检查。上述为迁移前的历史测试记录。新仓库 Run 47979741911 已完成三型号组包，随包 Python 3.8.10、PyMuPDF 1.24.11、Qt 5.15.2 导入，英文和中文样本 CPU OCR，以及 Qt 离屏 OpenGL 上下文诊断均通过。详见 [证据 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911/artifacts/16131873247)。随后 [Run 47984298469](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984298469) 证明源码分离后每型号 1914 个运行文件内容不变，三个新 ZIP 的独立 GUI 主窗口及真实 OCR、Layered PDF 均通过。现代 Windows Runner 的结果不等同于 Win7 GUI 或双层 PDF 实机验收。
 
+- [发行候选、对应源码与 Win7 实机入口](docs/distribution.md)
 - [验收报告](docs/verification.md)
 - [构建和源码恢复](docs/build.md)
 - [组件版本和上游 SHA-256](docs/build-info.txt)
