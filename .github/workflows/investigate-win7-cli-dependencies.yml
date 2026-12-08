@@ -1,0 +1,150 @@
+# Targeted experiment only; do not change successful CLI or GUI packages.
+# Preserve all CRT and notices. Modern Windows tests cannot prove Win7 compatibility.
+name: Investigate Win7 CLI GUI dependencies
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/investigate-win7-cli-dependencies.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  isolate:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-CLI-PP-OCRv6-tiny-CPU-Offline-candidate
+          run-id: 48087244651
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Isolate Qt libraries and GUI resources in a disposable copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+          import zipfile
+
+          evidence = Path("evidence").resolve()
+          evidence.mkdir()
+          source, = Path("candidates").glob("*.zip")
+          with source.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == "58bdb486ea275b054b002b98150d3ef8ffff64a3282c20de0ab5500784997435"
+          work = Path("work").resolve()
+          with zipfile.ZipFile(source) as z:
+              z.extractall(work)
+          root, = work.iterdir()
+          data = root / "UmiOCR-data"
+          qt = data / "site-packages/PySide2"
+          shiboken = data / "site-packages/shiboken2"
+          assert qt.is_dir()
+          quarantine = Path("quarantine").resolve()
+          crt = re.compile(r"^(?:msvcp|msvcr|vcruntime|concrt|vcamp|vccorlib|vcomp|ucrtbase|api-ms-win-crt|api-ms-win-core).*\.dll$", re.I)
+          def protected(path):
+              return (crt.match(path.name) or any(
+                  any(word in part.lower() for word in ("license", "licence", "copying", "notice", "copyright", "readme", "dist-info"))
+                  for part in path.relative_to(root).parts))
+          def inventory():
+              return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in root.rglob("*") if p.is_file() and protected(p)}
+          original_protected = inventory()
+          selected = set(qt.glob("Qt5*.dll")) | set(qt.glob("*.pyd")) | set(shiboken.glob("*.pyd"))
+          selected |= {qt / name for name in ("libEGL.dll", "libGLESv2.dll")}
+          for directory in (qt / "qml", qt / "plugins", data / "qt_res"):
+              if directory.is_dir():
+                  selected.update(p for p in directory.rglob("*") if p.is_file())
+          moved = []
+          for p in sorted(selected):
+              if not p.is_file() or protected(p):
+                  continue
+              rel = p.relative_to(root)
+              dst = quarantine / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              moved.append({"path": rel.as_posix(), "bytes": p.stat().st_size})
+              shutil.move(str(p), str(dst))
+          assert any(x["path"].endswith("Qt5Core.dll") for x in moved)
+          assert inventory() == original_protected
+          report = {"source_run": 48087244651, "source_artifact": 16179169305,
+                    "removed": moved, "removed_bytes": sum(x["bytes"] for x in moved),
+                    "protected_files": len(original_protected),
+                    "crt_paths": sorted(k for k in original_protected if crt.match(Path(k).name))}
+          (evidence / "inventory.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print("Isolated files:", len(moved), "uncompressed bytes:", report["removed_bytes"], "CRT instances:", len(report["crt_paths"]))
+          tests = Path("cli-tests").resolve()
+          tests.mkdir()
+          test = tests / "verify.py"
+          test.write_text(r'''
+          import hashlib
+          import json
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path(sys.argv[1])
+          data = root / "UmiOCR-data"
+          sys.path.insert(0, str(data))
+          import umi_ocr_cli as cli
+          api = cli.load_api(2)
+          import fitz
+          assert not any(n == "PySide2" or n.startswith("PySide2.") or n == "shiboken2" for n in sys.modules)
+          test_dir = Path(__file__).parent / "\u6d4b\u8bd5 space"
+          test_dir.mkdir()
+          src = test_dir / "\u626b\u63cf.pdf"
+          img = test_dir / "\u56fe\u7247.png"
+          out = test_dir / "output"
+          with fitz.open(str(root / "Test/Sample.pdf")) as original:
+              with fitz.open() as sample:
+                  sample.insert_pdf(original, from_page=0, to_page=0)
+                  sample.new_page()
+                  sample.save(str(src))
+              original[0].get_pixmap(dpi=300, alpha=False).save(str(img))
+          before = hashlib.sha256(src.read_bytes()).hexdigest()
+          command = ["Umi-OCR-CLI.cmd", str(img), str(src), "--output-dir", str(out)]
+          proc = subprocess.run(["cmd.exe", "/d", "/c", subprocess.list2cmdline(command)],
+                                cwd=root, capture_output=True, encoding="utf-8", timeout=180)
+          print(proc.stdout, proc.stderr, flush=True)
+          assert proc.returncode == 0, proc.stderr
+          records = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+          assert len(records) == 2 and all(r["code"] == 100 for r in records)
+          expected = "\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd"
+          assert expected in "".join("".join(b["text"].split()) for b in records[0]["data"])
+          result = out / (src.stem + ".layered.pdf")
+          with fitz.open(str(src)) as a, fitz.open(str(result)) as b:
+              assert len(a) == len(b) == 2
+              for x, y in zip(a, b):
+                  assert (x.rect, x.mediabox, x.cropbox, x.rotation) == (y.rect, y.mediabox, y.cropbox, y.rotation)
+                  assert x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples
+                  orig = [a.xref_stream(ref) for ref in x.get_contents()]
+                  new = [b.xref_stream(ref) for ref in y.get_contents()]
+                  assert new[:len(orig)] == orig
+              assert expected in "".join(b[0].get_text().split())
+              assert b[0].search_for(expected)
+              assert not b[1].get_text().strip()
+          assert hashlib.sha256(src.read_bytes()).hexdigest() == before
+          print("ISOLATED_QT_CLI: PASS", flush=True)
+          ''', encoding="utf-8")
+          proc = subprocess.run([str(data / "runtime/python.exe"), "-X", "utf8", str(test), str(root)],
+                                capture_output=True, encoding="utf-8", timeout=300)
+          (evidence / "test.log").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
+          print(proc.stdout, proc.stderr, flush=True)
+          proc.check_returncode()
+          assert "ISOLATED_QT_CLI: PASS" in proc.stdout
+          PY
+      - name: Retain dependency experiment evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-cli-tiny-dependency-evidence
+          path: evidence/
+          if-no-files-found: warn
