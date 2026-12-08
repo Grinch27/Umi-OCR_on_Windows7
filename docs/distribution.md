@@ -102,3 +102,18 @@ Qt 完整源码中还存在 qt_attribution.json，例如 qtbase 40 个、qtweben
 CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcruntime/msvcp/concrt/vcamp/vccorlib/vcomp/ucrtbase 文件名识别出 23 个实例。此前 19 个是较窄的匹配范围，另有 PySide2 和 shiboken2 各一份 vcamp140.dll、vccorlib140.dll；四份的 PE 固定文件版本均为 14.24.28127.4。当前计数为 runtime 14.28.29913.0（2）、PySide2/shiboken2 14.24.28127.4（20）、ucrtbase 10.0.14393.795（1）。这些文件存在不表示已确定全部为运行所需；也不表示发行者已具备再分发资格。VS2019 REDIST 对 VC/redist 目录中的非例外未修改文件提供有条件分发许可；实际文件来源及发行者许可证仍需确认，不能把文件名匹配视为资格证明。参考 [Microsoft DLL 说明](https://learn.microsoft.com/en-us/cpp/windows/determining-which-dlls-to-redistribute) 和 [VS2019 REDIST 清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)。
 
 不裁减可选 Qt 模块、不替换 CRT、不重新编译已成功的引擎。正式 Release 仍受 Win7 实机、实际发行资格、Qt/PDFium 通知、对应源码完整性及模型转换来源约束。工程候选不能作为已获公开分发许可的发行物。
+
+## 2026-12-08 UTC：最新候选 PE 静态导入及源码归属专项
+
+[Run 48012281348](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48012281348)（Commit `6e02f74b9e8942c307531bd2263cc4ede26d5c19`，Job 147292835113 success）直接复用 Run 47984445823 的运行和源码 Artifact，无重新编译或组包。medium ZIP 122585704 bytes、SHA-256 d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8；内部 Corresponding-Sources-candidate.zip 833236258 bytes、SHA-256 d1799169ad6463fb668ef454afd7f6eedf16081b2a89754506d0edb68aedc1ec，均在 Runner 复算且与原 SHA256SUMS.txt 一致。固定 Qt 源码 SHA-256 检查通过。因此此前无法由 Chat 独立下载大源码 Artifact 的验证缺口已在 Runner 层解决；不声称已独立复算外层 833237087 bytes Artifact ZIP。
+
+[证据 Artifact 16146535861](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48012281348/artifacts/16146535861)：452852 bytes，SHA-256 c9105931d5d4e343401e0b1c041765ebb2d391b2b889ec02330999f1ac518299，已实际下载、ZIP 完整性检查及独立散列复算。
+
+- pefile 返回 149 个 PE 记录，0 个捕获异常，1312 个普通 DLL 导入映射及 2 个延迟 DLL 导入映射。有限 API 名称筛查 0 命中，但 _mupdf.pyd 与 QtGui.pyd 各有 23 条解析警告（含导入数量上限、ILT/IAT 和导入目录解析错误），不能认定导入表完整。两份 msvcp140.dll 的延迟导入指向 CONCRT140.dll。
+- 进一步直接读取 pe-imports.json，两份 vccorlib140.dll 普通导入包含 WinRT APISet、RoInitialize 和 WindowsCreateString（微软文档最低支持 Win8）。已解析记录未发现其他文件普通或延迟导入 vccorlib140.dll；由于存在解析警告和动态加载可能，不证明该 DLL 完全未使用，保留原 CRT。参考 [RoInitialize](https://learn.microsoft.com/windows/win32/api/roapi/nf-roapi-roinitialize) 和 [WindowsCreateString](https://learn.microsoft.com/en-us/windows/win32/api/winstring/nf-winstring-windowscreatestring)。
+- python38.dll、Qt5Core.dll、Qt5Gui.dll、Qt5Pdf.dll、mupdfcpp64.dll 与 ppocr_ocr_cpu.exe 均导入 GetProcAddress；有限静态 API 筛查无法涵盖动态解析。实际 UCRT APISet 导入进一步支持前文的系统更新前提。
+- 实际运行包有 Qt5Pdf.dll、Qt5PdfWidgets.dll；PE 文件名清单未见 WebEngine DLL。固定 Qt 5.15.2 上游 [pdf/configure.json](https://github.com/qt/qtwebengine/blob/v5.15.2/src/pdf/configure.json) 与 [pdf/gn_run.pro](https://github.com/qt/qtwebengine/blob/v5.15.2/src/pdf/gn_run.pro) 证明 QtPdf 有独立 GN/Ninja 目标，pdf-v8 默认不自动检测、XFA 依赖 V8。不能将整个 Chromium 源码树视为实际 QtPdf 链接组件，Wheel 实际构建配置待确认。
+- Qt 源码找到 80 个 qt_attribution.json 文件，其中 44 个严格 JSON 解析成功、36 个失败：35 个 Invalid control character，1 个 qttools/tests/manual/qtattributionsscanner/data/qt_attribution.json 的 Invalid escape。此项尚未完整提取，不能因 Job success 视作通过。当前 1333 个按文件名开头筛选的许可证路径、69 个 LicenseFile 引用中 44 个命中索引；其余 25 个不能据此判断缺失（例如 README.TXT、KHRONOS_LICENSE.txt、MIT_LICENSE.txt 不满足索引前缀规则）。后续需容错解析并依据所有 tar 成员路径解析引用，区分测试夹具与实际运行库。
+- 已取得 PDFium/LICENSE 实际文本，SHA-256 76621fcfb65adfd6602b700708b74c8e20f3325b32f1a54bec83a5cf7c679f53；记录 104 个候选构建配置路径，但尚未证明 Wheel 实际启用的第三方组件。完整归属通知及发行资格仍未确认。
+
+本轮未修改候选二进制、GUI、OCR 模型、CRT 或 PDF Writer，未发行 Release。下一步只修复专项证据提取的实际缺口；不重复正式构建，也不把 PE 静态扫描当作 Win7 实机验收。
