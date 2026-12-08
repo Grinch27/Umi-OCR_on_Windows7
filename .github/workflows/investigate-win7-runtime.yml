@@ -1,0 +1,206 @@
+# Read existing candidates only. No build, repack or release.
+# Static PE imports and source attribution do not prove Win7 execution or licensing compliance.
+name: Investigate Win7 runtime and source attribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/investigate-win7-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-source-separated-runtime-candidates
+          run-id: '47984445823'
+          github-token: ${{ github.token }}
+          path: runtime
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-corresponding-sources-candidate
+          run-id: '47984445823'
+          github-token: ${{ github.token }}
+          path: sources
+      - name: Inspect PE imports and existing source attribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python -m venv "$RUNNER_TEMP/pe-inspection"
+          source "$RUNNER_TEMP/pe-inspection/bin/activate"
+          python -m pip install --disable-pip-version-check pefile==2024.8.26
+          python - <<'PY'
+          import collections
+          import hashlib
+          import json
+          import shutil
+          import tarfile
+          import zipfile
+          from pathlib import Path, PurePosixPath
+          import pefile
+
+          evidence = Path("evidence")
+          def save(name, obj):
+              (evidence / name).write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+
+          def sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          medium, = Path("runtime").glob("*medium*.zip")
+          source = Path("sources/Corresponding-Sources-candidate.zip")
+          sums = {}
+          for line in Path("sources/SHA256SUMS.txt").read_text().splitlines():
+              digest, name = line.split(maxsplit=1)
+              sums[PurePosixPath(name.lstrip("*")).name] = digest
+          for p, expected in (
+              (medium, "d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8"),
+              (source, "d1799169ad6463fb668ef454afd7f6eedf16081b2a89754506d0edb68aedc1ec"),
+          ):
+              assert sha(p) == sums[p.name] == expected, p
+              print("verified", p.name, p.stat().st_size, expected, flush=True)
+
+          # Selective documented Win8+ candidates, not an exhaustive export/OS database.
+          watch = set("""
+          GetSystemTimePreciseAsFileTime GetThreadInformation SetThreadInformation
+          GetOverlappedResultEx GetDpiForWindow GetDpiForSystem GetDpiForMonitor
+          AdjustWindowRectExForDpi GetSystemMetricsForDpi SetThreadDpiAwarenessContext
+          SetProcessDpiAwarenessContext SetProcessDpiAwareness GetProcessDpiAwareness
+          WaitOnAddress WakeByAddressSingle WakeByAddressAll GetCurrentThreadStackLimits
+          CreateFile2 GetTempPath2W GetTempPath2A IsWow64Process2
+          SetThreadDescription GetThreadDescription GetProcessInformation
+          SetProcessInformation GetSystemCpuSetInformation GetActiveProcessorGroupCount
+          GetPackageFullName GetCurrentPackageFullName GetCurrentPackageId
+          GetPointerInfo GetPointerType GetPointerTouchInfo
+          GetQueuedCompletionStatusEx
+          """.split())
+          # Last two group/completion APIs predate Win8; keep them out of the risk set.
+          watch -= {"GetActiveProcessorGroupCount", "GetQueuedCompletionStatusEx"}
+          patch_apis = {"AddDllDirectory", "RemoveDllDirectory", "SetDefaultDllDirectories"}
+          records, hits, errors = [], [], []
+          with zipfile.ZipFile(medium) as archive:
+              for info in archive.infolist():
+                  p = PurePosixPath(info.filename)
+                  if info.is_dir() or p.suffix.lower() not in (".exe", ".dll", ".pyd"):
+                      continue
+                  try:
+                      pe = pefile.PE(data=archive.read(info), fast_load=True)
+                      pe.parse_data_directories(directories=[
+                          pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                          pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+                      ])
+                      record = {"path": info.filename, "machine": hex(pe.FILE_HEADER.Machine),
+                                "subsystem_version": [pe.OPTIONAL_HEADER.MajorSubsystemVersion,
+                                                      pe.OPTIONAL_HEADER.MinorSubsystemVersion],
+                                "normal": {}, "delay": {}, "warnings": pe.get_warnings()}
+                      for kind, attr in (("normal", "DIRECTORY_ENTRY_IMPORT"),
+                                         ("delay", "DIRECTORY_ENTRY_DELAY_IMPORT")):
+                          for item in getattr(pe, attr, []):
+                              dll = item.dll.decode("ascii", errors="replace")
+                              symbols = [i.name.decode("ascii", errors="replace") if i.name
+                                         else f"ordinal:{i.ordinal}" for i in item.imports]
+                              record[kind].setdefault(dll, []).extend(symbols)
+                              for symbol in sorted(set(symbols) & (watch | patch_apis)):
+                                  hits.append({"path": info.filename, "kind": kind, "dll": dll,
+                                               "symbol": symbol, "category": "Win7 update API" if symbol in patch_apis else "candidate Win8+ API"})
+                      records.append(record)
+                      pe.close()
+                  except Exception as exc:
+                      errors.append({"path": info.filename, "error": repr(exc)})
+          save("pe-imports.json", records)
+          save("pe-candidate-hits.json", hits)
+          save("pe-errors.json", errors)
+          dlls = collections.Counter(dll.lower() for r in records for kind in ("normal", "delay") for dll in r[kind])
+          summary = {"parsed": len(records), "errors": len(errors),
+                     "normal_descriptors": sum(len(r["normal"]) for r in records),
+                     "delay_descriptors": sum(len(r["delay"]) for r in records),
+                     "hits": len(hits), "dlls": dict(sorted(dlls.items()))}
+          save("pe-summary.json", summary)
+          print("PE SUMMARY", json.dumps({k:v for k,v in summary.items() if k != "dlls"}), flush=True)
+          for hit in hits:
+              print("PE HIT", json.dumps(hit, ensure_ascii=True), flush=True)
+          assert records, "no PE files"
+
+          # Read only the existing Qt source archive; do not extract a full source tree.
+          qt_name = "qt-everywhere-src-5.15.2.tar.xz"
+          qt = Path(qt_name)
+          with zipfile.ZipFile(source) as archive:
+              save("companion-members.json", [{"name": i.filename, "bytes": i.file_size}
+                                              for i in archive.infolist()])
+              with archive.open(qt_name) as src, qt.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          assert sha(qt) == "3a530d1b243b5dec00bc54937455471aaa3e56849d2593edb8ded07228202240"
+          attrs, license_index, build_paths, pdfium_licenses = [], {}, [], {}
+          with tarfile.open(qt, "r|xz") as archive:
+              for member in archive:
+                  if not member.isfile():
+                      continue
+                  path = PurePosixPath(member.name)
+                  if path.name == "qt_attribution.json":
+                      data = archive.extractfile(member).read()
+                      try:
+                          parsed = json.loads(data)
+                          attrs.append({"path": member.name, "entries": parsed})
+                      except (ValueError, UnicodeError) as exc:
+                          attrs.append({"path": member.name, "error": repr(exc)})
+                  if path.name.lower().startswith(("license", "licence", "copying", "notice", "copyright")):
+                      license_index[member.name] = member.size
+                      if member.name.endswith("/third_party/pdfium/LICENSE"):
+                          data = archive.extractfile(member).read()
+                          pdfium_licenses[member.name] = {"sha256": hashlib.sha256(data).hexdigest(),
+                                                          "text": data.decode("utf-8", errors="replace")}
+                  if len(path.parts) > 2 and path.parts[1] in ("qtbase", "qtwebengine", "qtdeclarative"):
+                      if path.name in ("configure.json", "configure.pri", "qtwebengine.pro", "qt_pdf.pro", "pdfium.pri", "pdfium.pro", "qtpdf.pro", "qt_config.pri") or (
+                          "pdfium" in path.parts and path.name in ("BUILD.gn", "args.gn", "DEPS")
+                      ):
+                          build_paths.append(member.name)
+
+          # Resolve LicenseFile references relative to the metadata location; path existence
+          # is not proof of inclusion in the built binaries or completeness of notices.
+          import posixpath
+          references = []
+          for item in attrs:
+              entries = item.get("entries", [])
+              if isinstance(entries, dict):
+                  entries = [entries]
+              for entry in entries if isinstance(entries, list) else []:
+                  if not isinstance(entry, dict):
+                      continue
+                  files = entry.get("LicenseFile", [])
+                  if isinstance(files, str):
+                      files = [files]
+                  if not isinstance(files, list):
+                      continue
+                  for filename in files:
+                      if isinstance(filename, str):
+                          resolved = posixpath.normpath(posixpath.join(posixpath.dirname(item["path"]), filename))
+                          references.append({"metadata": item["path"], "name": entry.get("Name"),
+                                             "license_file": filename, "resolved": resolved,
+                                             "indexed_license_path": resolved in license_index})
+          save("qt-attributions.json", attrs)
+          save("qt-license-paths.json", license_index)
+          save("qt-license-references.json", references)
+          save("qt-build-config-paths.json", build_paths)
+          save("pdfium-license.json", pdfium_licenses)
+          counts = collections.Counter(PurePosixPath(a["path"]).parts[1] for a in attrs)
+          result = {"attribution_files": len(attrs), "parse_errors": sum("error" in a for a in attrs),
+                    "by_module": dict(sorted(counts.items())), "license_paths": len(license_index),
+                    "license_references": len(references),
+                    "indexed_references": sum(r["indexed_license_path"] for r in references),
+                    "pdfium_license_paths": list(pdfium_licenses), "build_config_paths": len(build_paths)}
+          save("qt-summary.json", result)
+          print("QT SUMMARY", json.dumps(result), flush=True)
+          assert attrs and pdfium_licenses
+          assert not errors, "PE parsing errors; inspect evidence"
+          PY
+      - uses: actions/upload-artifact@main
+        if: always()
+        with:
+          name: win7-runtime-source-investigation-evidence
+          path: evidence/
+          if-no-files-found: warn
