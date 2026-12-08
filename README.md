@@ -5,10 +5,10 @@ Umi-OCR 2.1.5 的 Windows 7 SP1 x64 CPU 离线发行包。仅使用 PP-OCRv6，�
 ## 下载和使用
 
 1. 最新三个工程候选 ZIP 已由 [Run 47984445823](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823) 同 Run 构建及源码分离。可下载 [三个独立运行 ZIP](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16134013038) 和 [共用源码候选](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235)。候选包不是正式 Release；Win7 实机及再分发条件仍待确认。正式发行以本仓库 [Releases](https://github.com/Grinch27/Umi-OCR_on_Windows7/releases) 为准。
-2. 目标系统为 Windows 7 SP1 x64，v6 引擎需要支持 AVX2 的处理器。将 ZIP 完整解压到可写目录，例如 `C:\UmiOCR`，然后双击 `Umi-OCR.exe`。
-3. 在「文档识别」选择 `Test\Sample.pdf`，开始识别。在生成的双层 PDF 中搜索「中华人民共和国」，再试复制一行。
+2. 目标系统为 Windows 7 SP1 x64，测试机须具备 AVX2、F16C、FMA（当前 ncnn 编译参数），操作系统须支持 AVX 状态，并具备 KB2533623 所提供的 DLL 加载 API、KB2999226 或等效 UCRT 更新及兼容显示驱动。分别将每个型号 ZIP 完整解压到独立可写目录，例如 `C:\UmiOCR\medium`，断开网络后双击 `Umi-OCR.exe`。
+3. 在「文档识别」选择 `Test\Sample.pdf`，以默认参数开始识别。在生成的双层 PDF 中搜索「中华人民共和国」，再试复制一行并核对页面。medium、small、tiny 分别执行；任一失败请记录型号、系统更新状态、CPU、图形后端和实际错误。
 
-默认 2 个 CPU 线程、300 DPI、检测最长边 2880，并保留空白页。双层 PDF 另存为新文件，追加不可见文字层。若启动时提示缺少 Universal CRT，参见[离线使用说明](docs/offline-readme-zh-CN.txt)中的 UCRT 说明（候选包不附带 KB2999226）。
+默认 2 个 CPU 线程、300 DPI、检测最长边 2880，并保留空白页。双层 PDF 另存为新文件，追加不可见文字层。系统更新不随候选包自动安装；所需更新应预先从微软官方来源取得。参见[离线使用说明](docs/offline-readme-zh-CN.txt)及[实机验收入口](docs/distribution.md)。
 
 ## 版本和验证
 
