@@ -53,3 +53,13 @@ Linux 测试使用同版 ncnn 源码和实际交付模型，OpenCV 4.10.0 与 Py
 - Umi-OCR 原始 Rapid 发行资产的 SHA-256 与发布说明一致。[Umi-OCR v2.1.5](https://github.com/hiroi-sora/Umi-OCR/releases/tag/v2.1.5)
 - medium 转换权重来自 ncnn CPU v1.2 的真实发行包。改动后的 C++ 和构建步骤在 `Licenses\Sources`。[ncnn 插件 v1.2](https://gitee.com/ginkdu/paddle-ocr-ncnn-cpp_plugin/releases/tag/v1.2)
 - 由 Win7 实机从解压后的 `Umi-OCR.exe` 开始，测试中文和空格路径、离线识别、PDF 阅读器搜索复制、长批次和取消。建议先对包内合成样本完成这些操作。
+
+## 新仓库三型号候选包验证（2026-12-08 UTC）
+
+正式构建 [47979741911](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47979741911) 的 medium、small、tiny 三个候选包均成功组装，随包 Python 3.8.10、Qt 5.15.2、PyMuPDF 1.24.11 导入，实际中英文 CPU OCR 与 Qt 离屏 OpenGL 上下文诊断均通过。候选 ZIP SHA-256、插件与模型清单由独立 Windows Runner 核对。
+
+独立验证 [47983091197](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983091197) 在三个实际候选包内调用正式 `OutputPdfLayered`，均通过 300 DPI 扫描 OCR、中文精确文本提取与搜索、144 DPI 渲染像素、原内容流、页面几何、不可见文字 `3 Tr`、非嵌入 CIDFont、Identity-H、ToUnicode 和源 PDF SHA-256 不变测试。测试扫描原图未压缩时，保存过程增加 FlateDecode 无损压缩，解码流相同；另用已压缩样本对照，原始压缩图像流 SHA-256 相同。独立合成 Unicode 文字“中文㐂𠀀”成功提取和搜索，不代表 OCR 字典覆盖。三个输出 PDF 分别为 12546、12531、12543 字节。
+
+[完整 PDF 验证证据 Artifact](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47983091197/artifacts/16133670989)。SHA-256：`59cec4a81f1adaadf506d5ad46cda742f6444a0487397e554781b29bbc062ed2`。
+
+上述结果适用于指定样本及现代 Windows Runner，不等同于 Win7 实机 GUI、阅读器复制、全部 PDF 类型或再分发资格验收。正式 Writer 未修改。当前候选包模型来自 Avafly v0.3.1，未附带 KB2999226；前文为迁移前历史记录。
