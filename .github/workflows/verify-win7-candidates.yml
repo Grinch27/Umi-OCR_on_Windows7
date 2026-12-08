@@ -1,0 +1,220 @@
+# Validate the exact successful candidate ZIPs without rebuilding the engine.
+# Modern Windows only; Win7 GUI and redistribution remain separate acceptance items.
+# Fixed source run is a one-off test input, not a dependency of the official build.
+name: Verify Win7 GUI candidates
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-win7-candidates.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  layered:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-v6-gui-candidates
+          run-id: 47979741911
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Inspect ZIPs and test actual bundled PDF writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import zipfile
+
+          root = Path.cwd()
+          expected = {
+              "medium": "59b110edf6e4be78fce05d2d8143a2f4ad419c6ce5c34813c3b8128bc90ac6aa",
+              "small": "bb1b2eb5271576e249231db84118b4ac517765749654ecad5ff2e44ad32c5175",
+              "tiny": "431bec38bdb287ee7c3eb7e7ca7c4260dd3ab70bc1aefc06d5b818efb9480bea",
+          }
+          def sha(path):
+              with path.open("rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+
+          test = root / "verify_layered.py"
+          test.write_text(r'''
+          # Target Python 3.8/PyMuPDF 1.24.11. Real OCR plus separate Unicode writer test.
+          # Do not alter the input PDF, package, writer, OCR precision or source image.
+          import hashlib
+          import importlib.util
+          import json
+          from pathlib import Path
+          import sys
+          import tempfile
+
+          sys.path.insert(0, str(Path.cwd()))
+          import main
+          main.initRuntimeEnvironment()
+          sys.path.insert(0, str(Path.cwd() / "py_src/imports"))
+          import fitz
+          from PySide2 import QtCore
+          from ocr.output.output_pdf_layered import OutputPdfLayered
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def image_streams(doc, page):
+              return sorted(digest(doc.xref_stream_raw(x[0])) for x in page.get_images())
+
+          def contents(doc, page):
+              return [digest(doc.xref_stream(x)) for x in page.get_contents()]
+
+          def verify_layer(source, output, expected):
+              with fitz.open(str(source)) as a, fitz.open(str(output)) as b:
+                  assert len(a) == len(b) == 1
+                  x, y = a[0], b[0]
+                  assert x.rect == y.rect and x.mediabox == y.mediabox
+                  assert x.cropbox == y.cropbox and x.rotation == y.rotation
+                  assert image_streams(a, x) == image_streams(b, y), "image stream changed"
+                  old = contents(a, x)
+                  assert contents(b, y)[:len(old)] == old, "original content changed"
+                  assert x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples, "pixels changed"
+                  text = y.get_text()
+                  assert expected in "".join(text.split()), repr(text)
+                  hits = y.search_for(expected)
+                  assert hits, "search failed: " + expected
+                  assert any(b"3 Tr" in b.xref_stream(n) for n in y.get_contents())
+                  fonts = []
+                  for entry in y.get_fonts(full=True):
+                      n = entry[0]
+                      if b.xref_get_key(n, "Encoding")[1] != "/Identity-H":
+                          continue
+                      if b.xref_get_key(n, "ToUnicode")[0] != "xref":
+                          continue
+                      assert not b.extract_font(n)[-1], "OCR font embedded"
+                      fonts.append(entry[3])
+                  assert fonts, "missing non-embedded Identity-H + ToUnicode font"
+                  return {"text": text, "search_hits": len(hits), "fonts": fonts,
+                          "image_streams": image_streams(b, y), "pixels_equal": True,
+                          "original_contents_equal": True, "geometry_equal": True,
+                          "invisible_text": True, "nonembedded_identity_h_tounicode": True,
+                          "output_bytes": output.stat().st_size}
+
+          def write(source, directory, stem, result):
+              writer = OutputPdfLayered({"originPath": str(source), "outputDir": str(directory),
+                                         "outputFileName": stem, "password": ""})
+              writer.print(dict(result, page=1))
+              writer.onEnd()
+              return directory / (stem + ".layered.pdf")
+
+          assert sys.version_info[:3] == (3, 8, 10)
+          assert fitz.VersionBind == "1.24.11"
+          assert QtCore.qVersion() == "5.15.2"
+          source = Path(sys.argv[1]).resolve()
+          original_sha = digest(source.read_bytes())
+          plugin = Path.cwd() / "plugins/PPOCR-ncnn-CPU/ppocr_ocr.py"
+          spec = importlib.util.spec_from_file_location("ocr_plugin", plugin)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          api = module.Api({"num_threads": 2})
+          try:
+              error = api.start({"max_side_len": 2880, "enable_cls": True})
+              if error:
+                  raise RuntimeError(error)
+              with fitz.open(str(source)) as doc:
+                  page = doc[0]
+                  assert not page.get_text().strip(), "source already has text"
+                  pix = page.get_pixmap(dpi=300, alpha=False)
+                  result = api.runBytes(pix.tobytes("png"))
+                  print(json.dumps({"ocr": result}, ensure_ascii=True), flush=True)
+                  assert result["code"] == 100
+                  expected = "中华人民共和国"
+                  assert expected in "".join("".join(x["text"] for x in result["data"]).split())
+                  sx, sy = page.rect.width / pix.width, page.rect.height / pix.height
+                  for block in result["data"]:
+                      block["box"] = [[x * sx, y * sy] for x, y in block["box"]]
+          finally:
+              api.stop()
+          with tempfile.TemporaryDirectory() as tmp:
+              directory = Path(tmp)
+              output = write(source, directory, "scan", result)
+              scan = verify_layer(source, output, expected)
+              print(json.dumps({"scan": scan}, ensure_ascii=True), flush=True)
+              unicode_text = "中文㐂𠀀"
+              blank = directory / "blank.pdf"
+              with fitz.open() as doc:
+                  doc.new_page(width=540, height=160)
+                  doc.save(str(blank))
+              result = {"code": 100, "data": [{"text": unicode_text,
+                        "box": [[24, 24], [224, 24], [224, 64], [24, 64]]}]}
+              unicode_output = write(blank, directory, "unicode", result)
+              unicode_report = verify_layer(blank, unicode_output, unicode_text)
+          assert digest(source.read_bytes()) == original_sha
+          print(json.dumps({"unicode": unicode_report, "source_sha256": original_sha,
+                            "source_unchanged": True, "status": "pass"}, ensure_ascii=True), flush=True)
+          '''.lstrip(), encoding="utf-8")
+
+          failures = []
+          inventory = []
+          for variant, expected_sha in expected.items():
+              try:
+                  archive = root / "candidates" / f"Umi-OCR-Win7-x64-PP-OCRv6-{variant}-CPU-Offline-candidate.zip"
+                  record = {"variant": variant, "name": archive.name,
+                            "bytes": archive.stat().st_size, "sha256": sha(archive)}
+                  inventory.append(record)
+                  assert record["sha256"] == expected_sha, record
+                  with tempfile.TemporaryDirectory(dir=root) as tmp:
+                      with zipfile.ZipFile(archive) as z:
+                          assert z.testzip() is None
+                          z.extractall(tmp)
+                      target, = Path(tmp).iterdir()
+                      data = target / "UmiOCR-data"
+                      plugin, = (data / "plugins").iterdir()
+                      assert plugin.name == "PPOCR-ncnn-CPU"
+                      dictionary = "ppocr_keys_v6_tiny.txt" if variant == "tiny" else "ppocr_keys_v6.txt"
+                      stems = (f"PP_OCRv6_{variant}_det", f"PP_OCRv6_{variant}_rec", "PP_LCNet_x0_25_textline_ori")
+                      models = {p.name for p in (plugin / "models").iterdir()}
+                      assert models == {stem + ext for stem in stems for ext in (".param", ".bin")} | {dictionary}
+                      assert sha(plugin / "ppocr_ocr_cpu.exe") == "c47f2e7dae33ab59bc34eec20945e7a8c3b374a33f92e4a80befde0af958111a"
+                      assert sha(data / "fonts/UmiOCRSearch-Regular.otf") == "9b11c48136785c2451c77244ad32fb361fc3f302581e6220843d849008c598c4"
+                      for required in ("Umi-OCR.exe", "UmiOCR-data/runtime/python.exe",
+                                       "UmiOCR-data/runtime/pythonw.exe", "Licenses/THIRD-PARTY-NOTICES.txt",
+                                       "Licenses/Sources/project-source.tar.gz", "Test/Sample.pdf"):
+                          assert (target / required).is_file(), required
+                      record["models"] = sorted(models)
+                      record["sources"] = sorted(p.name for p in (target / "Licenses/Sources").iterdir())
+                      record["license_files"] = sorted(str(p.relative_to(target)) for p in (target / "Licenses").rglob("*") if p.is_file())
+                      record["pymupdf_native"] = {p.name: sha(p) for p in (data / "site-packages/pymupdf").iterdir() if p.suffix in (".dll", ".pyd")}
+                      record["qt_dlls"] = sorted(p.name for p in data.rglob("Qt5*.dll"))
+                      record["inventory_pass"] = True
+                      proc = subprocess.run([str(data / "runtime/python.exe"), "-c",
+                                             "import sys; exec(compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv.pop(1), 'exec'))",
+                                             str(test), str(target / "Test/Sample.pdf")],
+                                            cwd=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+                      (root / "evidence" / f"{variant}-layered.log").write_bytes(proc.stdout)
+                      print(variant, proc.stdout.decode("utf-8", errors="replace"), flush=True)
+                      record["test_exit"] = proc.returncode
+                      proc.check_returncode()
+              except Exception as error:
+                  failures.append({"variant": variant, "error": repr(error)})
+                  print(variant, repr(error), flush=True)
+          report = {"source_run": 47979741911, "source_commit": "b51bb27ce01d71cb42353e3cda005ceb45938033",
+                    "inventory": inventory, "failures": failures}
+          (root / "evidence/inventory.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps(report), flush=True)
+          if failures:
+              raise SystemExit(1)
+          PY
+      - name: Upload candidate verification evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-layered-candidate-evidence
+          path: evidence/
+          if-no-files-found: warn
