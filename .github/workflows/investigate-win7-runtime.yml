@@ -26,7 +26,13 @@ jobs:
           run-id: '47984445823'
           github-token: ${{ github.token }}
           path: sources
-      - name: Inspect PE imports and existing source attribution
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-runtime-source-investigation-evidence
+          run-id: '48012281348'
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Resolve targeted PE and Qt attribution limitations
         shell: bash
         run: |
           set -euo pipefail
@@ -39,6 +45,9 @@ jobs:
           import hashlib
           import json
           import shutil
+          import subprocess
+          import re
+          import posixpath
           import tarfile
           import zipfile
           from pathlib import Path, PurePosixPath
@@ -82,49 +91,70 @@ jobs:
           # Last two group/completion APIs predate Win8; keep them out of the risk set.
           watch -= {"GetActiveProcessorGroupCount", "GetQueuedCompletionStatusEx"}
           patch_apis = {"AddDllDirectory", "RemoveDllDirectory", "SetDefaultDllDirectories"}
-          records, hits, errors = [], [], []
+          # Reuse 147 unaffected records. Raise the parser's total-symbol cap only
+          # for two known large binding modules, and retain independent objdump output.
+          previous = json.loads(Path("previous/pe-imports.json").read_text())
+          assert len(previous) == 149
+          watch.update({"RoInitialize", "RoUninitialize", "RoGetActivationFactory",
+                        "WindowsCreateString", "WindowsDeleteString", "WindowsCreateStringReference"})
+          records, hits, errors, comparisons = [], [], [], []
+          pefile.MAX_IMPORT_SYMBOLS = 100000
+          targets = {"_mupdf.pyd", "QtGui.pyd"}
           with zipfile.ZipFile(medium) as archive:
-              for info in archive.infolist():
-                  p = PurePosixPath(info.filename)
-                  if info.is_dir() or p.suffix.lower() not in (".exe", ".dll", ".pyd"):
+              for old in previous:
+                  p = PurePosixPath(old["path"])
+                  if p.name not in targets:
+                      records.append(old)
                       continue
-                  try:
-                      pe = pefile.PE(data=archive.read(info), fast_load=True)
-                      pe.parse_data_directories(directories=[
-                          pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
-                          pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
-                      ])
-                      record = {"path": info.filename, "machine": hex(pe.FILE_HEADER.Machine),
-                                "subsystem_version": [pe.OPTIONAL_HEADER.MajorSubsystemVersion,
-                                                      pe.OPTIONAL_HEADER.MinorSubsystemVersion],
-                                "normal": {}, "delay": {}, "warnings": pe.get_warnings()}
-                      for kind, attr in (("normal", "DIRECTORY_ENTRY_IMPORT"),
-                                         ("delay", "DIRECTORY_ENTRY_DELAY_IMPORT")):
-                          for item in getattr(pe, attr, []):
-                              dll = item.dll.decode("ascii", errors="replace")
-                              symbols = [i.name.decode("ascii", errors="replace") if i.name
-                                         else f"ordinal:{i.ordinal}" for i in item.imports]
-                              record[kind].setdefault(dll, []).extend(symbols)
-                              for symbol in sorted(set(symbols) & (watch | patch_apis)):
-                                  hits.append({"path": info.filename, "kind": kind, "dll": dll,
-                                               "symbol": symbol, "category": "Win7 update API" if symbol in patch_apis else "candidate Win8+ API"})
-                      records.append(record)
-                      pe.close()
-                  except Exception as exc:
-                      errors.append({"path": info.filename, "error": repr(exc)})
+                  binary = Path(p.name)
+                  binary.write_bytes(archive.read(old["path"]))
+                  command = subprocess.run(["objdump", "-p", str(binary)], capture_output=True,
+                                           text=True, errors="replace", check=False)
+                  (evidence / (p.name + ".objdump.txt")).write_text(command.stdout + "\n" + command.stderr)
+                  pe = pefile.PE(str(binary), fast_load=True)
+                  pe.parse_data_directories(directories=[
+                      pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                      pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+                  ])
+                  record = {**old, "normal": {}, "delay": {}, "warnings": pe.get_warnings()}
+                  for kind, attr in (("normal", "DIRECTORY_ENTRY_IMPORT"),
+                                     ("delay", "DIRECTORY_ENTRY_DELAY_IMPORT")):
+                      for item in getattr(pe, attr, []):
+                          dll = item.dll.decode("ascii", errors="replace")
+                          symbols = [i.name.decode("ascii", errors="replace") if i.name
+                                     else f"ordinal:{i.ordinal}" for i in item.imports]
+                          record[kind].setdefault(dll, []).extend(symbols)
+                  objdlls = sorted(set(re.findall(r"DLL Name:\\s*(\\S+)", command.stdout, re.I)))
+                  pe_dlls = sorted(set(record["normal"]) | set(record["delay"]))
+                  comparison = {"path": old["path"], "old_warnings": len(old["warnings"]),
+                                "warnings": record["warnings"], "old_normal_symbols": sum(map(len, old["normal"].values())),
+                                "normal_symbols": sum(map(len, record["normal"].values())),
+                                "delay_symbols": sum(map(len, record["delay"].values())),
+                                "objdump_exit": command.returncode, "objdump_dlls": objdlls,
+                                "pefile_dlls": pe_dlls,
+                                "dll_set_equal": {n.lower() for n in objdlls} == {n.lower() for n in pe_dlls},
+                                "delay_directory_size": pe.OPTIONAL_HEADER.DATA_DIRECTORY[13].Size}
+                  comparisons.append(comparison)
+                  records.append(record)
+                  pe.close()
+                  print("TARGET PE", json.dumps(comparison), flush=True)
+          assert len(comparisons) == 2
+          reverse = []
+          for record in records:
+              for kind in ("normal", "delay"):
+                  for dll, symbols in record[kind].items():
+                      if dll.lower() == "vccorlib140.dll":
+                          reverse.append({"path": record["path"], "kind": kind, "dll": dll})
+                      for symbol in sorted(set(symbols) & (watch | patch_apis)):
+                          hits.append({"path": record["path"], "kind": kind, "dll": dll,
+                                       "symbol": symbol, "category": "Win7 update API" if symbol in patch_apis else "candidate Win8+ API"})
           save("pe-imports.json", records)
+          save("pe-target-comparisons.json", comparisons)
           save("pe-candidate-hits.json", hits)
-          save("pe-errors.json", errors)
-          dlls = collections.Counter(dll.lower() for r in records for kind in ("normal", "delay") for dll in r[kind])
-          summary = {"parsed": len(records), "errors": len(errors),
-                     "normal_descriptors": sum(len(r["normal"]) for r in records),
-                     "delay_descriptors": sum(len(r["delay"]) for r in records),
-                     "hits": len(hits), "dlls": dict(sorted(dlls.items()))}
-          save("pe-summary.json", summary)
-          print("PE SUMMARY", json.dumps({k:v for k,v in summary.items() if k != "dlls"}), flush=True)
-          for hit in hits:
-              print("PE HIT", json.dumps(hit, ensure_ascii=True), flush=True)
-          assert records, "no PE files"
+          save("pe-vccorlib-reverse.json", reverse)
+          print("PE SUMMARY", json.dumps({"records": len(records), "reused": 147,
+                "targeted": len(comparisons), "hits": len(hits), "vccorlib_reverse": reverse,
+                "warning_files": [r["path"] for r in records if r["warnings"]]}), flush=True)
 
           # Read only the existing Qt source archive; do not extract a full source tree.
           qt_name = "qt-everywhere-src-5.15.2.tar.xz"
@@ -136,18 +166,25 @@ jobs:
                   shutil.copyfileobj(src, dst)
           assert sha(qt) == "3a530d1b243b5dec00bc54937455471aaa3e56849d2593edb8ded07228202240"
           attrs, license_index, build_paths, pdfium_licenses = [], {}, [], {}
+          all_members = set()
           with tarfile.open(qt, "r|xz") as archive:
               for member in archive:
                   if not member.isfile():
                       continue
+                  all_members.add(member.name)
                   path = PurePosixPath(member.name)
                   if path.name == "qt_attribution.json":
                       data = archive.extractfile(member).read()
+                      item = {"path": member.name, "test_fixture": "tests" in path.parts or "examples" in path.parts}
                       try:
-                          parsed = json.loads(data)
-                          attrs.append({"path": member.name, "entries": parsed})
+                          item.update(entries=json.loads(data), status="strict")
                       except (ValueError, UnicodeError) as exc:
-                          attrs.append({"path": member.name, "error": repr(exc)})
+                          item["strict_error"] = repr(exc)
+                          try:
+                              item.update(entries=json.loads(data, strict=False), status="relaxed")
+                          except (ValueError, UnicodeError) as relaxed:
+                              item.update(status="failed", error=repr(relaxed))
+                      attrs.append(item)
                   if path.name.lower().startswith(("license", "licence", "copying", "notice", "copyright")):
                       license_index[member.name] = member.size
                       if member.name.endswith("/third_party/pdfium/LICENSE"):
@@ -181,14 +218,58 @@ jobs:
                           resolved = posixpath.normpath(posixpath.join(posixpath.dirname(item["path"]), filename))
                           references.append({"metadata": item["path"], "name": entry.get("Name"),
                                              "license_file": filename, "resolved": resolved,
-                                             "indexed_license_path": resolved in license_index})
+                                             "indexed_license_path": resolved in license_index,
+                                             "exists": resolved in all_members,
+                                             "test_fixture": item["test_fixture"]})
+          # Extract exact referenced license files, including nonstandard filenames.
+          # A second sequential pass avoids full source-tree extraction.
+          wanted = {r["resolved"] for r in references if r["exists"]}
+          texts = {}
+          with tarfile.open(qt, "r|xz") as archive:
+              for member in archive:
+                  if member.isfile() and member.name in wanted:
+                      data = archive.extractfile(member).read()
+                      texts[member.name] = {"sha256": hashlib.sha256(data).hexdigest(),
+                                            "text": data.decode("utf-8", errors="replace")}
+          modules = {"qtbase", "qtdeclarative", "qtquickcontrols", "qtquickcontrols2",
+                     "qtgraphicaleffects", "qtimageformats", "qtsvg", "qtwebengine",
+                     "qtvirtualkeyboard", "qtlottie", "qtquicktimeline"}
+          candidates = []
+          for item in attrs:
+              entries = item.get("entries", [])
+              if isinstance(entries, dict):
+                  entries = [entries]
+              module = PurePosixPath(item["path"]).parts[1]
+              for entry in entries if isinstance(entries, list) else []:
+                  if not isinstance(entry, dict):
+                      continue
+                  parts = entry.get("QtParts", [])
+                  if isinstance(parts, str):
+                      parts = [parts]
+                  usage = str(entry.get("QtUsage", ""))
+                  if module not in modules or item["test_fixture"] or (parts and "libs" not in parts):
+                      scope = "outside initial runtime scope"
+                  elif module == "qtwebengine":
+                      scope = "QtPdf/PDFium linkage requires build configuration"
+                  else:
+                      scope = "runtime module candidate; actual feature linkage unverified"
+                  candidates.append({"metadata": item["path"], "scope": scope,
+                                     "entry": entry, "QtUsage": usage})
+          save("qt-component-candidates.json", candidates)
+          save("qt-referenced-license-texts.json", texts)
           save("qt-attributions.json", attrs)
           save("qt-license-paths.json", license_index)
           save("qt-license-references.json", references)
           save("qt-build-config-paths.json", build_paths)
           save("pdfium-license.json", pdfium_licenses)
           counts = collections.Counter(PurePosixPath(a["path"]).parts[1] for a in attrs)
-          result = {"attribution_files": len(attrs), "parse_errors": sum("error" in a for a in attrs),
+          result = {"attribution_files": len(attrs), "parse_status": dict(collections.Counter(a["status"] for a in attrs)),
+                    "failed": [{"path": a["path"], "error": a.get("error"), "test_fixture": a["test_fixture"]} for a in attrs if a["status"] == "failed"],
+                    "all_file_members": len(all_members),
+                    "existing_references": sum(r["exists"] for r in references),
+                    "missing_references": [r for r in references if not r["exists"]],
+                    "extracted_license_texts": len(texts),
+                    "candidate_scopes": dict(collections.Counter(c["scope"] for c in candidates)),
                     "by_module": dict(sorted(counts.items())), "license_paths": len(license_index),
                     "license_references": len(references),
                     "indexed_references": sum(r["indexed_license_path"] for r in references),
@@ -196,7 +277,7 @@ jobs:
           save("qt-summary.json", result)
           print("QT SUMMARY", json.dumps(result), flush=True)
           assert attrs and pdfium_licenses
-          assert not errors, "PE parsing errors; inspect evidence"
+          assert len(attrs) == 80 and len(records) == 149
           PY
       - uses: actions/upload-artifact@main
         if: always()
