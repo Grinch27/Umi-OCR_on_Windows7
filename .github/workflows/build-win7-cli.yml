@@ -1,0 +1,155 @@
+# Candidate only: keep the successful GUI runtime dependencies until measured.
+# Test on modern Windows, not actual Win7. Do not create or publish a Release.
+name: Build independent Win7 CLI candidates
+on:
+  push:
+    branches: [main]
+    paths: ['cli/**', '.github/workflows/build-win7-cli.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  cli:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [medium, small, tiny]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@main
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-source-separated-runtime-candidates
+          run-id: 47984445823
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Stage CLI and test bundled Python, OCR and Layered PDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import zipfile
+
+          variant = os.environ["VARIANT"]
+          pins = {
+              "medium": "d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8",
+              "small": "a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00",
+              "tiny": "92959f486bf962a9a51af013b0f34a45b73cba9c8ae6d3dcabbf7bc61eb1bc98",
+          }
+          source = Path("candidates") / f"Umi-OCR-Win7-x64-PP-OCRv6-{variant}-CPU-Offline-source-separated-candidate.zip"
+          with source.open("rb") as file:
+              assert hashlib.file_digest(file, "sha256").hexdigest() == pins[variant]
+          work = Path("work").resolve()
+          work.mkdir()
+          with zipfile.ZipFile(source) as archive:
+              archive.extractall(work)
+          root, = work.iterdir()
+          name = f"Umi-OCR-Win7-x64-CLI-PP-OCRv6-{variant}-CPU-Offline-candidate"
+          target = work / name
+          root.rename(target)
+          data = target / "UmiOCR-data"
+          shutil.copyfile("cli/umi_ocr_cli.py", data / "umi_ocr_cli.py")
+          (target / "Umi-OCR.exe").unlink()
+          (target / "Umi-OCR-CLI.cmd").write_bytes(
+              b'@echo off\r\n"%~dp0UmiOCR-data\\runtime\\python.exe" -X utf8 "%~dp0UmiOCR-data\\umi_ocr_cli.py" %*\r\nexit /b %errorlevel%\r\n'
+          )
+          (target / "CLI-README.txt").write_text(
+              "Engineering candidate; not released or tested on actual Win7.\n"
+              "GUI launcher removed; original runtime components and notices retained.\n"
+              "Usage: Umi-OCR-CLI.cmd image.png scan.pdf --output-dir output\n"
+              "Images return JSON lines; PDFs create independent .layered.pdf files.\n"
+              "Default 300 DPI, 2 threads. Existing output is not overwritten.\n"
+              "Requires AVX2/F16C/FMA and existing Win7 system prerequisites.\n"
+              "Original binary run 47984445823; source candidate 16133903235.\n",
+              encoding="utf-8",
+          )
+          test_dir = Path("cli-tests").resolve()
+          test_dir.mkdir()
+          test_script = test_dir / "verify.py"
+          test_script.write_text(r'''
+          import hashlib
+          import json
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          root = Path(sys.argv[1])
+          test_dir = Path(__file__).parent
+          data = root / "UmiOCR-data"
+          sys.path.insert(0, str(data))
+          import umi_ocr_cli as cli
+          api = cli.load_api(2)
+          import fitz
+          assert not any(name == "PySide2" or name.startswith("PySide2.") for name in sys.modules)
+          exe = data / "runtime/python.exe"
+          script = data / "umi_ocr_cli.py"
+          source = test_dir / "scan.pdf"
+          image = test_dir / "image.png"
+          with fitz.open(str(root / "Test/Sample.pdf")) as original:
+              with fitz.open() as sample:
+                  sample.insert_pdf(original, from_page=0, to_page=0)
+                  sample.new_page()
+                  sample.save(str(source))
+              original[0].get_pixmap(dpi=300, alpha=False).save(str(image))
+          original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+          output = test_dir / "output"
+          def run(*args):
+              proc = subprocess.run(
+                  [str(exe), "-X", "utf8", str(script), *map(str, args)],
+                  cwd=test_dir, capture_output=True, encoding="utf-8", timeout=180,
+              )
+              print(proc.stdout, proc.stderr, flush=True)
+              return proc
+          proc = run(image, source, "--output-dir", output)
+          assert proc.returncode == 0, proc.stderr
+          records = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+          assert len(records) == 2 and all(record["code"] == 100 for record in records)
+          expected = "\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd"
+          assert expected in "".join("".join(b["text"].split()) for b in records[0]["data"])
+          layered = output / "scan.layered.pdf"
+          assert layered.is_file()
+          with fitz.open(str(source)) as a, fitz.open(str(layered)) as b:
+              assert len(a) == len(b) == 2
+              for x, y in zip(a, b):
+                  assert (x.rect, x.mediabox, x.cropbox, x.rotation) == (y.rect, y.mediabox, y.cropbox, y.rotation)
+                  assert x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples
+                  original_contents = [a.xref_stream(ref) for ref in x.get_contents()]
+                  actual_contents = [b.xref_stream(ref) for ref in y.get_contents()]
+                  assert actual_contents[:len(original_contents)] == original_contents
+              assert expected in "".join(b[0].get_text().split())
+              assert b[0].search_for(expected)
+              assert not b[1].get_text().strip()
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == original_hash
+          saved_hash = hashlib.sha256(layered.read_bytes()).hexdigest()
+          assert run(source, "--output-dir", output).returncode != 0
+          assert hashlib.sha256(layered.read_bytes()).hexdigest() == saved_hash
+          print("CLI image, PDF, blank page, source preservation and conflict: PASS")
+          ''', encoding="utf-8")
+          subprocess.run([str(data / "runtime/python.exe"), "-X", "utf8", str(test_script), str(target)], check=True, timeout=600)
+          dist = Path("dist")
+          dist.mkdir()
+          package = dist / (name + ".zip")
+          with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+              for path in sorted(target.rglob("*")):
+                  if path.is_file() and "__pycache__" not in path.parts:
+                      archive.write(path, path.relative_to(work).as_posix())
+          with package.open("rb") as file:
+              print(package.name, package.stat().st_size, hashlib.file_digest(file, "sha256").hexdigest())
+          PY
+      - uses: actions/upload-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-CLI-PP-OCRv6-${{ matrix.variant }}-CPU-Offline-candidate
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
