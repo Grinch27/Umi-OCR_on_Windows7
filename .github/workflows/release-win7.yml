@@ -1,6 +1,6 @@
-# One-time RC1 draft staging: exact existing GUI ZIPs only.
-# Win7 acceptance and redistribution review are pending; never publish here.
-# CLI and corresponding-source assets are outside this approved staging scope.
+# Stage exact existing Win7 GUI binaries; no rebuild and no public release.
+# Pending: real Win7 acceptance, redistribution review; CLI is outside scope.
+# Use the release staging commit as target; record the original binary commit separately.
 name: Prepare Win7 GUI RC1 draft
 on:
   push:
@@ -13,78 +13,103 @@ permissions:
 jobs:
   draft:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: v2.1.5-win7-ppocrv6-rc1
       BINARY_COMMIT: a4c06ba0b695359f355d9c35fd8469ce77646c9c
     steps:
-      - name: Download and verify the exact original artifact ZIP
+      - name: Stage exact existing GUI ZIPs
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 2 --max-time 300 \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GH_REPO/actions/artifacts/16134013038/zip" \
-            -o original-artifact.zip
+          gh api "repos/$GH_REPO/actions/artifacts/16134013038/zip" > original-artifact.zip
           echo '85d7ba91d8d1d174603f5bc4b3657433c8cb63519698c19a89650a087ff77ba9  original-artifact.zip' | sha256sum -c
           unzip -q original-artifact.zip -d candidates
-      - name: Stage exact GUI ZIPs and create unpublished draft
-        shell: bash
-        run: |
-          set -euo pipefail
           mkdir -p dist
           cat > release-notes.md <<'NOTES'
           Windows 7 SP1 x64 / CPU-only / offline / Umi-OCR 2.1.5 GUI / PP-OCRv6.
 
-          **Unpublished engineering candidate. Do not publish until actual Win7 acceptance and applicable redistribution requirements are satisfied.**
+          **Unpublished engineering candidate. Real Win7 acceptance and applicable redistribution requirements remain pending. Do not publish.**
 
-          Three independent GUI packages: medium, small and tiny. CLI is not included and will be released separately. AVX2, F16C and FMA are required. Modern Windows GUI, OCR and Layered PDF validation passed; current candidate Win7 execution remains unverified.
+          Three independent GUI packages: medium, small and tiny. CLI is excluded.
+          AVX2, F16C and FMA are required. Modern Windows GUI, OCR and Layered PDF validation passed for the existing candidates; actual Win7 acceptance remains pending.
 
           Binary build: [Run 47984445823](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823), commit a4c06ba0b695359f355d9c35fd8469ce77646c9c.
-          Corresponding-source candidate (not attached in this draft): [Artifact 16133903235](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235).
-          [Distribution review](https://github.com/Grinch27/Umi-OCR_on_Windows7/blob/c7080bfe5d45311ea679a291d7c67f6c38d1d345/docs/distribution.md).
-          Final source and notice availability must be resolved before publication.
-
-          SHA-256 (original ZIP bytes, filenames changed only):
+          Original runtime Artifact: 16134013038.
+          Corresponding-source candidate (not attached): [Artifact 16133903235](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235).
           NOTES
-          while read -r variant digest; do
+          printf '\nRelease staging commit: %s (not the binary build commit).\n\nSHA-256 (ZIP bytes unchanged):\n' "$GITHUB_SHA" >> release-notes.md
+          while read -r variant digest size; do
             src="candidates/Umi-OCR-Win7-x64-PP-OCRv6-$variant-CPU-Offline-source-separated-candidate.zip"
             name="Umi-OCR-Win7-x64-GUI-PP-OCRv6-$variant-CPU-Offline.zip"
-            actual="$(sha256sum "$src" | cut -d ' ' -f 1)"
-            if [[ "$actual" != "$digest" ]]; then
-              printf 'Historical checksum differs for %s: expected=%s actual=%s\n' "$variant" "$digest" "$actual"
-              # The exact outer artifact has already passed its fixed SHA-256.
-              # Only the known tiny manifest discrepancy is allowed; no substitute ZIP.
-              [[ "$variant" == tiny ]]
-              [[ "$(stat -c %s "$src")" == 83650926 ]]
-              printf '\n- %s historical SHA-256 discrepancy: recorded %s; actual %s from verified original artifact 16134013038.\n' "$variant" "$digest" "$actual" >> release-notes.md
-            fi
+            printf '%s  %s\n' "$digest" "$src" | sha256sum -c
+            test "$(stat -c %s "$src")" = "$size"
             mv -- "$src" "dist/$name"
-            printf '\n- %s: %s\n' "$name" "$actual" >> release-notes.md
+            printf '\n- %s: %s\n' "$name" "$digest" >> release-notes.md
           done <<'SUMS'
-          medium d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8
-          small a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00
-          tiny 92959f486bf962a9a51af013b0f34a75b73cba9c8ae6d3dcabbf7bc61eb1bc98
+          medium d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8 122585704
+          small a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00 93031488
+          tiny 92959f486bf962a9a51af013b0f34a45b73cba9c8ae6d3dcabbf7bc61eb1bc98 83650926
           SUMS
-
-          existing="$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
-          test -z "$existing"
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload medium GUI
+        uses: actions/upload-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-GUI-PP-OCRv6-medium-CPU-Offline
+          path: dist/Umi-OCR-Win7-x64-GUI-PP-OCRv6-medium-CPU-Offline.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload small GUI
+        uses: actions/upload-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-GUI-PP-OCRv6-small-CPU-Offline
+          path: dist/Umi-OCR-Win7-x64-GUI-PP-OCRv6-small-CPU-Offline.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload tiny GUI
+        uses: actions/upload-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-GUI-PP-OCRv6-tiny-CPU-Offline
+          path: dist/Umi-OCR-Win7-x64-GUI-PP-OCRv6-tiny-CPU-Offline.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Diagnose Release access and create draft only
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "GET releases"
+          gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\")" > existing.json
+          test ! -s existing.json
+          echo "GET tag refs"
           gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)' >/dev/null
-          gh release create "$TAG" dist/*.zip \
-            --draft --prerelease --latest=false \
-            --target "$BINARY_COMMIT" \
-            --title "Umi-OCR 2.1.5 Win7 GUI - PP-OCRv6 RC1" \
-            --notes-file release-notes.md
-
-          gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\")" > release.json
-          jq -e --arg commit "$BINARY_COMMIT" '.draft == true and .prerelease == true and .target_commitish == $commit and (.assets | length == 3) and ([.assets[].name] | sort == ["Umi-OCR-Win7-x64-GUI-PP-OCRv6-medium-CPU-Offline.zip","Umi-OCR-Win7-x64-GUI-PP-OCRv6-small-CPU-Offline.zip","Umi-OCR-Win7-x64-GUI-PP-OCRv6-tiny-CPU-Offline.zip"])' release.json >/dev/null
+          echo "POST releases: current staging commit $GITHUB_SHA"
+          jq -n --arg tag "$TAG" --arg target "$GITHUB_SHA" --rawfile body release-notes.md \
+            '{tag_name:$tag,target_commitish:$target,name:"Umi-OCR 2.1.5 Win7 GUI - PP-OCRv6 RC1",body:$body,draft:true,prerelease:true,make_latest:"false"}' > request.json
+          status="$(curl -sS -o release.json -D response-headers.txt -w '%{http_code}' \
+            -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            --data-binary @request.json "https://api.github.com/repos/$GH_REPO/releases")"
+          printf 'POST releases HTTP %s\n' "$status"
+          grep -Ei '^(x-accepted-github-permissions|x-github-request-id):' response-headers.txt || true
+          if [[ "$status" != 201 ]]; then
+            jq '{message,documentation_url,status,errors}' release.json
+            exit 1
+          fi
+          jq -e --arg target "$GITHUB_SHA" --arg tag "$TAG" \
+            '.draft == true and .prerelease == true and .target_commitish == $target and .tag_name == $tag and (.assets | length == 0)' release.json >/dev/null
+          id="$(jq -r .id release.json)"
+          echo "Draft ID: $id"
+          gh release upload "$TAG" dist/*.zip
+          gh api "repos/$GH_REPO/releases/$id" > release.json
+          jq -e '.draft == true and .prerelease == true and (.assets | length == 3)' release.json >/dev/null
           for file in dist/*.zip; do
             name="$(basename "$file")"
             digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
             size="$(stat -c %s "$file")"
-            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" 'any(.assets[]; .name == $name and .digest == $digest and .size == $size and .state == "uploaded")' release.json >/dev/null
+            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" \
+              'any(.assets[]; .name == $name and .digest == $digest and .size == $size and .state == "uploaded")' release.json >/dev/null
           done
           jq '{id,html_url,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{name,size,digest,state}]}' release.json
