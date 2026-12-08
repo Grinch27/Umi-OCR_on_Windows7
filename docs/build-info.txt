@@ -1,4 +1,7 @@
-﻿Umi-OCR Win7 SP1 x64 CPU Offline Candidate
+﻿Umi-OCR Win7 SP1 x64 CPU Offline Candidate — HISTORICAL RECORD ONLY
+Not the current three-variant build manifest. The MSU, old engine/model hashes and validation status below describe the 2026-11-28 snapshot only.
+Current candidate: Run 47984445823, commit a4c06ba0b695359f355d9c35fd8469ce77646c9c; see docs/distribution.md and package BuildInfo.txt.
+Current model input: Avafly v0.3.1 archive.tar.gz, SHA-256 42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7. No KB2999226 MSU in current ZIPs.
 Historical build date = 2026-11-28 (Asia/Shanghai)
 Main program = Umi-OCR v2.1.5 Rapid distribution, original launcher and embedded Windows runtime
 Embedded runtime = CPython 3.8.10, Qt 5.15.2, PySide2 5.15.2.1, PyMuPDF 1.24.11, MuPDF 1.24.10
