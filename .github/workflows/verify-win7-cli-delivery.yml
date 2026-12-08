@@ -1,0 +1,149 @@
+# Inspect the exact successful CLI package and exercise its public CMD interface.
+# No runtime rebuild or release; real Win7 and CRT redistribution remain pending.
+name: Verify trimmed CLI delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-win7-cli-delivery.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  delivery:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: Umi-OCR-Win7-x64-CLI-PP-OCRv6-tiny-CPU-Offline-candidate
+          run-id: 48088802041
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Inspect residual dependencies and run from an independent caller directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from collections import defaultdict
+          import hashlib
+          import json
+          from pathlib import Path
+          import re
+          import subprocess
+          import zipfile
+
+          source, = Path("candidates").glob("*.zip")
+          with source.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == "08743fbc3cf5b4e74149bc92521b15ed75d416b24a9b8f7d5bb78d0988b9ce6f"
+          evidence = Path("evidence").resolve()
+          evidence.mkdir()
+          work = Path("work").resolve()
+          groups = defaultdict(lambda: {"files": 0, "bytes": 0, "compressed_bytes": 0})
+          residual = []
+          crt = re.compile(r"^(?:msvcp|msvcr|vcruntime|concrt|vcamp|vccorlib|vcomp|ucrtbase|api-ms-win-crt|api-ms-win-core).*\.dll$", re.I)
+          with zipfile.ZipFile(source) as archive:
+              for member in archive.infolist():
+                  if member.is_dir():
+                      continue
+                  relative = member.filename.split("/", 1)[1]
+                  parts = relative.split("/")
+                  if parts[:2] == ["UmiOCR-data", "site-packages"]:
+                      group = "/".join(parts[:3])
+                  elif parts[:2] == ["UmiOCR-data", "py_src"]:
+                      group = "/".join(parts[:3])
+                  else:
+                      group = "/".join(parts[:2])
+                  entry = groups[group]
+                  entry["files"] += 1
+                  entry["bytes"] += member.file_size
+                  entry["compressed_bytes"] += member.compress_size
+                  if (parts[:2] == ["UmiOCR-data", "py_src"] or
+                      parts[:3] in (["UmiOCR-data", "site-packages", "PySide2"],
+                                    ["UmiOCR-data", "site-packages", "shiboken2"],
+                                    ["UmiOCR-data", "qt_res"])):
+                      residual.append({"path": relative, "bytes": member.file_size,
+                                       "compressed_bytes": member.compress_size,
+                                       "crt": bool(crt.match(parts[-1]))})
+              archive.extractall(work)
+          report = {"groups": dict(sorted(groups.items())), "residual_files": residual}
+          (evidence / "inventory.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          for group, entry in sorted(groups.items()):
+              if group.startswith(("UmiOCR-data/site-packages/PySide2", "UmiOCR-data/site-packages/shiboken2",
+                                   "UmiOCR-data/py_src", "UmiOCR-data/qt_res")):
+                  print("RESIDUAL", group, json.dumps(entry), flush=True)
+          root, = work.iterdir()
+          installed = work / "\u4e2d\u6587 CLI install"
+          root.rename(installed)
+          data = installed / "UmiOCR-data"
+          caller = work / "\u8c03\u7528\u8005 caller"
+          caller.mkdir()
+          test = evidence / "verify.py"
+          test.write_text(r'''
+          import hashlib
+          import json
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          installed = Path(sys.argv[1])
+          caller = Path(sys.argv[2])
+          data = installed / "UmiOCR-data"
+          sys.path.insert(0, str(data))
+          import umi_ocr_cli as cli
+          cli.load_api(2)
+          import fitz
+
+          source = caller / "scan file.pdf"
+          shutil.copyfile(installed / "Test/Sample.pdf", source)
+          image = caller / "image file.png"
+          with fitz.open(str(source)) as doc:
+              doc[0].get_pixmap(dpi=300, alpha=False).save(str(image))
+          before = hashlib.sha256(source.read_bytes()).hexdigest()
+          launcher = installed / "Umi-OCR-CLI.cmd"
+          def run(*args):
+              command = [str(launcher), *args]
+              line = 'cmd.exe /d /s /c "' + subprocess.list2cmdline(command) + '"'
+              proc = subprocess.run(line, cwd=caller, capture_output=True,
+                                    encoding="utf-8", timeout=180)
+              print("EXIT", proc.returncode, repr(args), flush=True)
+              print(proc.stdout, proc.stderr, flush=True)
+              return proc
+          assert run("--help").returncode == 0
+          assert run().returncode == 2
+          assert run("not-existing.png").returncode == 1
+          proc = run(image.name, source.name, "--output-dir", "output folder")
+          assert proc.returncode == 0, proc.stderr
+          records = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+          assert len(records) == 2 and all(r["code"] == 100 for r in records)
+          expected = "\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd"
+          assert expected in "".join("".join(b["text"].split()) for b in records[0]["data"])
+          layered = caller / "output folder" / "scan file.layered.pdf"
+          assert layered.is_file()
+          assert not (installed / "output folder").exists()
+          with fitz.open(str(source)) as a, fitz.open(str(layered)) as b:
+              assert len(a) == len(b)
+              assert expected in "".join(b[0].get_text().split())
+              for x, y in zip(a, b):
+                  assert (x.rect, x.mediabox, x.cropbox, x.rotation) == (y.rect, y.mediabox, y.cropbox, y.rotation)
+                  assert x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+          print("CLI_DELIVERY: PASS", flush=True)
+          ''', encoding="utf-8")
+          proc = subprocess.run([str(data / "runtime/python.exe"), "-X", "utf8", str(test), str(installed), str(caller)],
+                                capture_output=True, encoding="utf-8", timeout=420)
+          (evidence / "test.log").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
+          print(proc.stdout, proc.stderr, flush=True)
+          proc.check_returncode()
+          assert "CLI_DELIVERY: PASS" in proc.stdout
+          PY
+      - name: Preserve focused delivery evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-cli-delivery-evidence
+          path: evidence/
+          if-no-files-found: warn
