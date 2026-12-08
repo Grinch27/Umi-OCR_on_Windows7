@@ -19,5 +19,6 @@ Linux 离线测试处理 30 页，渲染像素、原始压缩图像流和页面�
 - [发行候选、对应源码与 Win7 实机入口](docs/distribution.md)
 - [验收报告](docs/verification.md)
 - [构建和源码恢复](docs/build.md)
-- [组件版本和上游 SHA-256](docs/build-info.txt)
+- [历史构建记录（非当前候选散列）](docs/build-info.txt)
+- [通知审查材料及发行条件](docs/notice-candidates/README.md)
 - [第三方组件声明](licenses/THIRD-PARTY-NOTICES.txt)
