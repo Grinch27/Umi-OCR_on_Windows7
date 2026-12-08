@@ -51,3 +51,34 @@ After review and explicit release approval, use the existing source-separated st
 - Actual Win7 SP1 x64: on the existing three ZIPs, independent writable directories, network disconnected, verify GUI, default 300 DPI OCR of Test/Sample.pdf, search and copy the expected Chinese text, and check original pages and new output. Record CPU/AVX2/F16C/FMA, OS AVX support, DLL-loading API/UCRT prerequisites, display driver/backend, variant, logs and actual results.
 - Actual distributor: confirm applicable Microsoft CRT redistribution permission and file/version scope for the 23 bundled instances. Do not provide keys or credentials. If unavailable, assess a separate user-provided CRT route only with approval and real Win7 validation.
 - Final notice/source review: complete Qt/PDFium actual applicability, PyMuPDF/MuPDF source and combined-work scope, model conversion provenance and applicable original notices. Preserve independent runtime packages and source availability. No official release until all required conditions are met.
+
+## MuPDF notice increment and retention (2026-12-08 UTC)
+
+The unchanged r17 review ZIP can be supplemented with Chat-delivered `mupdf-notice-increment-r19.zip` (54377 bytes, SHA-256 06ec2511cf1391236f017c78feb3778b0d474705121a05edd4fc1ec248cc56bb). It contains 16 files: exact MuPDF root COPYING and 13 thirdparty license files from Artifact 16150030947, README and notice-index.json. All 14 extracted files match the source evidence byte counts and hashes; root COPYING also matches r17 AGPL. The index records exact source paths and 12 additional existing but unextracted notice paths: thirdparty/leptonica/{leptonica-license.txt,src/leptonica-license.txt}, thirdparty/libjpeg/README, thirdparty/freetype/docs/{FTL.TXT,GPLv2.TXT}, resources/fonts/{droid/NOTICE,han/LICENSE.txt,han/README.txt,noto/COPYING,sil/OFL.txt,sil/README.txt,urw/OFL.txt}. These are review candidates, not an exhaustive notice list or actual linked dependency attestation. Keep the increment beside r17; do not overwrite or repin merge.py. If unavailable, restore the 14 exact texts from mupdf-selected.json and mupdf/ members of Artifact 16150030947. Retrieve remaining applicable texts from the pinned MuPDF 1.24.10 archive. No new source scan or build is necessary for this increment.
+
+### Retain the actual binary-build evidence
+
+GitHub artifact metadata queried on 2026-12-08: all artifacts below are unexpired, with scheduled expiration on 2027-03-08 (UTC). Save locally in an authorized environment before expiration; do not treat Actions retention as durable release source hosting. The repository does not store these binary archives.
+
+| Priority | Run | Artifact | Content |
+| --- | --- | --- | --- |
+| Essential | 47984445823 | 16134013038 | Exact three source-separated runtime ZIPs; 299268860 bytes |
+| Essential | 47984445823 | 16133903235 | Exact companion source candidate; 833237087 bytes |
+| Evidence | 47984445823 | 16133803372 | Source staging and Wheel match |
+| Evidence | 47984445823 | 16133879104 | GUI launch |
+| Evidence | 47984445823 | 16133893835 | Model input inventory |
+| Evidence | 47984445823 | 16134017557 | Original package evidence |
+| Evidence | 47984445823 | 16134506145 | Engine build evidence |
+| Evidence | 47986767199 | 16134427942 | Actual OCR/PDF verification |
+| Evidence | 48013612074 | 16146477053 | PE and Qt attribution |
+| Evidence | 48017217131 | 16147926626 | PDFium notice sources |
+| Evidence | 48020327669 | 16150030947 | PyMuPDF/MuPDF source evidence |
+| Optional for unchanged staging procedure | 47984445823 | 16134202124 | Original unseparated candidates |
+| Optional for unchanged staging procedure | 47984445823 | 16133962119 | Shared package inputs |
+| Optional for build investigation | 47984445823 | 16134273274, 16133718354 | Original engine artifact and engine source inputs |
+
+Also retain the three historical notice inputs, r17 and r19 ZIPs, relevant Run logs and fixed Git commits. Download URLs follow https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/RUN/artifacts/ARTIFACT. Fixed upstream archives can be reacquired only if the URLs remain available and hashes match. Rebuilding may produce different binaries and cannot restore historical actual GUI/OCR results or exact artifact bytes. Preserve actual packages and evidence first. No automatic upload, retention extension, public distribution or release was performed.
+
+### Stop condition
+
+With no new Win7 result, distributor CRT entitlement or concrete defect, do not repeat PE, Qt, MuPDF, OCR or formal build investigations. Final release still requires three-variant real Win7 acceptance, distributor-specific CRT permission, applicable combined-work license/source obligations, model provenance and applicable original notices, and reviewed notice staging with actual packaging scripts. Candidate assets themselves are not evidence of permission to distribute.
