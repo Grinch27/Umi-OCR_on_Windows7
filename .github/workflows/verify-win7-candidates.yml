@@ -61,6 +61,7 @@ jobs:
           sys.path.insert(0, str(Path.cwd()))
           import main
           main.initRuntimeEnvironment()
+          sys.path.insert(0, str(Path.cwd() / "py_src"))
           sys.path.insert(0, str(Path.cwd() / "py_src/imports"))
           import fitz
           from PySide2 import QtCore
