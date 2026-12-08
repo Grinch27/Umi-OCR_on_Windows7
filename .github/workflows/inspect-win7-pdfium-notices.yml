@@ -1,0 +1,123 @@
+# Extract fixed-source notice candidates only; no compilation, repack or release.
+# GN conditions are source evidence, not proof of historical Wheel configuration.
+name: Inspect Win7 PDFium notice sources
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-win7-pdfium-notices.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-corresponding-sources-candidate
+          run-id: '47984445823'
+          github-token: ${{ github.token }}
+          path: sources
+      - name: Extract PDFium dependency notices from existing source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import hashlib
+          import json
+          import shutil
+          import tarfile
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          root = "qt-everywhere-src-5.15.2/qtwebengine/"
+          chromium = "src/3rdparty/chromium/"
+          pdf = chromium + "third_party/pdfium/"
+          source = Path("sources/Corresponding-Sources-candidate.zip")
+          qt = Path("qt.tar.xz")
+          evidence = Path("evidence")
+          def save(name, obj):
+              (evidence / name).write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+          with zipfile.ZipFile(source) as archive:
+              with archive.open("qt-everywhere-src-5.15.2.tar.xz") as src, qt.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+              import io
+              avafly = archive.read("avafly-v0.3.1-source.tar.gz")
+              with tarfile.open(fileobj=io.BytesIO(avafly), mode="r:gz") as tar:
+                  names = tar.getnames()
+                  save("avafly-source-members.json", names)
+                  for member in tar.getmembers():
+                      p = PurePosixPath(member.name)
+                      if member.isfile() and len(p.parts) == 2 and p.name in {"LICENSE", "README.md", "config.json", "CMakeLists.txt"}:
+                          (evidence / ("avafly-" + p.name)).write_bytes(tar.extractfile(member).read())
+          with qt.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == "3a530d1b243b5dec00bc54937455471aaa3e56849d2593edb8ded07228202240"
+          # Scope: exact PDFium vendor trees plus its Chromium providers, not all Chromium.
+          vendor = ["lcms", "libopenjpeg20", "agg23", "libpng16", "libtiff", "bigint"]
+          providers = ["libjpeg_turbo", "libjpeg", "zlib", "icu", "freetype", "skia", "libpng"]
+          prefixes = [pdf + "third_party/" + v + "/" for v in vendor]
+          prefixes += [chromium + "third_party/" + v + "/" for v in providers]
+          exact = {pdf + p for p in (
+              "LICENSE", "BUILD.gn", "pdfium.gni", "third_party/BUILD.gn",
+              "core/fxcodec/BUILD.gn", "core/fxcrt/BUILD.gn", "core/fxge/BUILD.gn",
+              "core/fpdfapi/font/BUILD.gn", "fxjs/BUILD.gn",
+              "third_party/lcms/include/lcms2.h",
+              "third_party/libopenjpeg20/openjpeg.h",
+              "third_party/agg23/agg_basics.h",
+              "third_party/libtiff/tiff.h",
+              "third_party/libpng16/png.h",
+          )}
+          exact.update(chromium + p for p in (
+              "third_party/BUILD.gn", "third_party/libjpeg_turbo/README.ijg",
+              "third_party/libjpeg_turbo/README.md", "third_party/zlib/zlib.h",
+              "third_party/freetype/src/docs/FTL.TXT", "third_party/freetype/src/docs/GPLv2.TXT",
+              "third_party/freetype/src/docs/LICENSE.TXT", "third_party/icu/LICENSE",
+              "third_party/skia/LICENSE", "third_party/libjpeg_turbo/LICENSE.md",
+              "third_party/libpng/LICENSE",
+          ))
+          exact.update("src/pdf/" + p for p in ("qtpdf.gni", "configure.json", "gn_run.pro", "pdfcore.pro"))
+          records, vendor_counts = [], {}
+          with tarfile.open(qt, "r|xz") as archive:
+              for member in archive:
+                  if not member.isfile() or not member.name.startswith(root):
+                      continue
+                  path = member.name[len(root):]
+                  prefix = next((p for p in prefixes if path.startswith(p)), None)
+                  if prefix:
+                      vendor_counts[prefix] = vendor_counts.get(prefix, 0) + 1
+                  name = PurePosixPath(path).name.lower()
+                  notice = prefix and (name.startswith(("license", "licence", "copying", "copyright", "notice", "readme.chromium")) or name in {"ftl.txt", "gplv2.txt", "readme.ijg"})
+                  # For external providers restrict recursive notices to shallow paths.
+                  if notice and not prefix.startswith(pdf) and len(PurePosixPath(path[len(prefix):]).parts) > 3:
+                      notice = False
+                  if path not in exact and not notice:
+                      continue
+                  if member.size > 2 * 1024 * 1024:
+                      records.append({"path": path, "status": "oversize", "bytes": member.size})
+                      continue
+                  data = archive.extractfile(member).read()
+                  dest = evidence / "qt-source" / path
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(data)
+                  records.append({"path": path, "status": "extracted", "bytes": len(data),
+                                  "sha256": hashlib.sha256(data).hexdigest(),
+                                  "kind": "notice-candidate" if notice or name == "license" else "build-or-header-evidence"})
+          save("source-index.json", records)
+          summary = {"extracted": sum(r["status"] == "extracted" for r in records),
+                     "missing_exact": sorted(exact - {r["path"] for r in records}),
+                     "vendor_file_counts": vendor_counts,
+                     "avafly_source_members": len(names),
+                     "avafly_conversion_named_paths": [n for n in names if any(k in n.lower() for k in ("convert", "pnnx", "onnx", "export"))]}
+          save("summary.json", summary)
+          print("NOTICE SUMMARY", json.dumps(summary), flush=True)
+          assert any(r["path"] == pdf + "third_party/BUILD.gn" for r in records)
+          PY
+      - uses: actions/upload-artifact@main
+        if: always()
+        with:
+          name: win7-pdfium-notice-source-evidence
+          path: evidence/
+          if-no-files-found: error
