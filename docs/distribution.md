@@ -59,3 +59,30 @@ Win7 实机不具备时只能标记待验收，不能将 Windows 2025 Runner 结
 Qt 完整源码中还存在 qt_attribution.json，例如 qtbase 40 个、qtwebengine 6 个、qtvirtualkeyboard 4 个。正式发行应依据实际编译启用的第三方组件及许可证清单处理版权声明，不能只依赖模块根目录 LICENSE 和 PDFium/LICENSE。对应源码须包含适用构建/安装脚本与修改内容；同一下载位置独立提供源码归档可作为 GPLv3/AGPLv3 网络分发方式的一部分，但不自动满足全部条件（参见 [GPLv3 第 6 节](https://www.gnu.org/licenses/gpl-3.0.html) 及 [GNU FAQ](https://www.gnu.org/licenses/gpl-faq.html)）。MIT 上游项目与 GPLv3/AGPLv3 组件共存不是自动禁止，也不能据此把整个二进制发行物声明为仅 MIT。原 MIT 版权保留，具体组合和分发适用条款需明确。
 
 工程候选名称或 Artifact 而非 Release 的形式，本身不豁免分发义务；可访问范围及实际分发权利须确认。不要将上述候选视为已获公开再分发许可。
+
+## 2026-12-08 UTC：正式同 Run 构建及新引擎验收
+
+[Run 47984445823](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823)（构建 Commit `a4c06ba0b695359f355d9c35fd8469ce77646c9c`）的 model-inputs、engine、packages、source-separated / sources、source-separated / gui 五个 Job 全部成功。正式构建使用同一次 Run 的输入，不依赖历史 Run。
+
+最新候选：
+- [三个独立运行 ZIP](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16134013038)
+- [共用对应源码候选](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133903235)
+- [组包及许可证清单](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133803372)
+- [三个 GUI 启动证据](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133879104)
+- [新引擎真实 OCR/PDF 验证](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47986767199/artifacts/16134427942)
+
+| 型号 | ZIP bytes | SHA-256 |
+|---|---:|---|
+| medium | 122585704 | d3fc140a517e8ec7911653343e38531299ea0f786ce50853626a2dc3c1693fc8 |
+| small | 93031488 | a9e28c469611a1ca9189f691ae5cda31b092da219e3173115ce270fb5836ef00 |
+| tiny | 83650926 | 92959f486bf962a9a51af013b0f34a45b73cba9c8ae6d3dcabbf7bc61eb1bc98 |
+
+实际下载运行 Artifact 并复算外层及三个内部 ZIP SHA-256 与构建记录一致。对应源码 Artifact 为 833237087 bytes，外层 SHA-256 为 5bd4e71bb8095707981220c2e9cbbbf245ea613f012ac5bb7f9f287a912c9462；内部 Corresponding-Sources-candidate.zip 的构建日志 SHA-256 为 d1799169ad6463fb668ef454afd7f6eedf16081b2a89754506d0edb68aedc1ec。GitHub 下载工具的单 Artifact 512 MiB 限制阻止了本轮独立下载整个源码归档，未宣称独立复算其内容。已下载并复算组包证据、GUI 证据和 PDF 证据。
+
+[Run 47986767199](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47986767199)（验证 Commit `4a803c3ca9c8a80e961289de5c0453d32433dced`）的 layered Job 147209004188 成功；三个型号各 1914 个运行文件与同 Run 原始包完全一致（排除 Licenses 和根中文说明）。新引擎 SHA-256 为 74a1087b2b697d0606b82eba672d2b1421f02b8f175d9cfa42337aa61bd2d784。三型号实际 OCR、300 DPI Layered PDF、中文搜索、原页面内容流、144 DPI 像素、原已压缩图像流、非嵌入 Identity-H/ToUnicode 文字层及 Unicode 补充平面通过。输出分别为 12546、12531、12544 bytes，合成 Unicode 输出各 1553 bytes。正式 PDF Writer 不变。GUI 已由正式 Run 验证，独立验证的 GUI Job 在 push 时按设计跳过。均为现代 Windows 实测，Win7 实机未验收。
+
+最新 staging 清单确认每型号 101 个纳入比对的 Qt/PySide 原生文件匹配固定官方 Wheel；新增 Qt-Notices 含 77 个许可证路径，包括 PDFium/LICENSE。该清单不等于完整实际第三方归属通知或对应构建配置证明。PyMuPDF/MuPDF 对应固定源码列入 source-inventory.json；需确认完整源码、修改、构建脚本及适用 AGPL 分发条件。
+
+CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcruntime/msvcp/concrt/vcamp/vccorlib/vcomp/ucrtbase 文件名识别出 23 个实例。此前 19 个是较窄的匹配范围，另有 PySide2 和 shiboken2 各一份 vcamp140.dll、vccorlib140.dll；四份的 PE 固定文件版本均为 14.24.28127.4。当前计数为 runtime 14.28.29913.0（2）、PySide2/shiboken2 14.24.28127.4（20）、ucrtbase 10.0.14393.795（1）。这些文件存在不表示已确定全部为运行所需；也不表示发行者已具备再分发资格。参考 [Microsoft DLL 说明](https://learn.microsoft.com/en-us/cpp/windows/determining-which-dlls-to-redistribute) 和 [VS2019 REDIST 清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)。
+
+不裁减可选 Qt 模块、不替换 CRT、不重新编译已成功的引擎。正式 Release 仍受 Win7 实机、实际发行资格、Qt/PDFium 通知、对应源码完整性及模型转换来源约束。工程候选不能作为已获公开分发许可的发行物。
