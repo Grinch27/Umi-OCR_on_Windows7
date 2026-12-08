@@ -131,3 +131,13 @@ CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcrunti
 - 实际归档中PDFium/LICENSE包含BSD条款与Apache-2.0文本。另有Chromium下FreeType、ICU、libjpeg_turbo、zlib、libpng等许可证路径；路径存在不证明实际链接或通知已经充分。
 
 本轮不重新构建、不裁减、不改变OCR/PDF输出，不发行Release。静态PE调查可作为当前阶段完成，动态加载及Win7实机仍待验收；归属提取技术缺陷已收敛，但实际Wheel构建配置、完整第三方通知、对应源码及发行者资格仍为发行前置条件。
+
+## 2026-12-08 UTC：实际 Qt 运行组件与通知候选准备
+
+实际重新读取 Run 47984445823 / Artifact 16134013038 内的 medium ZIP，内部 SHA-256 与原记录一致。PySide2/_config.py 的 built_modules 有45项，构建时间 2022-01-07T13:16:52+00:00；shiboken2/_config.py 为 2022-01-07T13:13:47+00:00，均为5.15.2.1。built_modules 包含未实际分发的 WebEngine 等模块，不能作为分发清单。实际有14个 Qt5 DLL、10个 imageformats 插件、qwindows.dll 及 libEGL.dll/libGLESv2.dll，未见 qsqlite.dll；未在当前包找到完整 Qt/PDFium GN、qmake 构建配置记录。Qt5Pdf.dll 为4474136 bytes，SHA-256 fd9e0abdbfc06223bbe1382d3d40976fe4a349854c09ceebef7db257bee0dc90，存在 OpenJPEG、libpng、zlib 诊断字符串和 FREETYPE_PROPERTIES；未匹配 V8/XFA 标识不能证明功能未启用。已有 PE 导入证据未发现独立 OpenJPEG/libpng DLL。以上不能完整恢复静态链接组件。
+
+复用 [Run 48013612074 / Artifact 16146477053](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48013612074/artifacts/16146477053) 在 Chat 本地生成 Qt/PDFium 通知准备候选（qt-pdfium-notice-candidate-r15.zip，115721 bytes，SHA-256 e0e140f12faf343e02b35e593ada0fe240b8ca8a9d20a870e1b20efab4d3b146）。72项保留审查索引：11项有相关运行文件证据但不证明具体链接，50项继续作为源码候选，10项平台专用及1项未见SQLite插件暂缓。61项候选引用55份不同许可证文本，附PDFium根许可证共56份，每份UTF-8文本复算均匹配来源散列。4项原归属未指定LicenseFile，声明Public Domain，保留其元数据。候选包在Chat交付，未提交或加入运行ZIP，不是最终通知；PDFium GN相关组件许可证仍需补充，平台暂缓也不是法律排除结论。
+
+下一步优先实际发行条件：以独立 Win7 SP1 x64 测试机分别对三个既有候选执行断网GUI启动、默认300 DPI真实文档识别、中文搜索/复制及页面核对，记录CPU、系统更新、图形后端及错误。发行者须确认适用微软运行库再分发权利及版本/文件范围，不要求提供许可证密钥或账户凭据。Qt/PDFium 对应源码、适用构建脚本及实际第三方通知，PyMuPDF/MuPDF 对应源码及 AGPL 条件、Avafly 转换模型来源和修改通知仍需确认；不以候选包名称、现代Windows通过或源文件存在代替发行资格。README及仓库离线说明统一部署条件；已经构建的运行ZIP内旧说明未重新组包。
+
+本轮无正式构建、无运行文件修改、无正式Release。
