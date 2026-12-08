@@ -1,11 +1,19 @@
-# One-off staging and GUI launch validation of existing engineering candidates.
+# Stage source-separated engineering candidates from the caller's build or a specified historical run.
 # Source/version correspondence and license eligibility remain review items; no release is published.
 name: Stage Win7 source assets and verify GUI
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/stage-win7-candidates.yml']
   workflow_dispatch:
+    inputs:
+      source_run:
+        description: 'Existing successful build run ID'
+        required: true
+        default: '47979741911'
+        type: string
+  workflow_call:
+    inputs:
+      source_run:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
@@ -18,9 +26,15 @@ jobs:
       - uses: actions/download-artifact@main
         with:
           name: win7-v6-gui-candidates
-          run-id: 47979741911
+          run-id: ${{ inputs.source_run }}
           github-token: ${{ github.token }}
           path: candidates
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-package-evidence
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          path: build-evidence
       - name: Acquire fixed upstream source and wheel references
         shell: bash
         run: |
@@ -35,7 +49,13 @@ jobs:
           )
           curl -fL --retry 2 --max-time 120 -o shared-sources/avafly-v0.3.1-source.tar.gz https://codeload.github.com/Avafly/PaddleOCR-ncnn-CPP/tar.gz/refs/tags/v0.3.1
           python -m pip download --no-deps --only-binary=:all: --platform win_amd64 --python-version 38 --implementation cp --dest wheels PySide2==5.15.2.1 shiboken2==5.15.2.1
+          echo '22d034ca0dc0d9056902fb4340891284dea42a8025c50aa1680510f4505a5f78  shared-sources/avafly-v0.3.1-source.tar.gz' | sha256sum -c
           sha256sum wheels/* > evidence/wheel-sha256.txt
+          (cd wheels && sha256sum -c <<'SUMS'
+          af6b263fe63ba6dea7eaebae80aa7b291491fe66f4f0057c0aafe780cc83da9d  PySide2-5.15.2.1-5.15.2-cp35.cp36.cp37.cp38.cp39.cp310-none-win_amd64.whl
+          a0d0fdeb12b72c8af349b9642ccc67afd783dca449309f45e78cda50272fd6b7  shiboken2-5.15.2.1-5.15.2-cp35.cp36.cp37.cp38.cp39.cp310-none-win_amd64.whl
+          SUMS
+          )
           tar -tf shared-sources/qt-everywhere-src-5.15.2.tar.xz > evidence/qt-source-files.txt
           tar -tf shared-sources/pyside-setup-opensource-src-5.15.2.1.tar.gz > evidence/pyside-source-files.txt
           tar -tf shared-sources/avafly-v0.3.1-source.tar.gz > evidence/avafly-source-files.txt
@@ -57,11 +77,34 @@ jobs:
               with path.open("rb") as f:
                   return hashlib.file_digest(f, "sha256").hexdigest()
 
+          import tarfile
+          sums = {}
+          for line in Path("build-evidence/package-sha256.txt").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split(maxsplit=1)
+              sums[PurePosixPath(name.lstrip("*")).name] = digest
           expected = {
-              "medium": "59b110edf6e4be78fce05d2d8143a2f4ad419c6ce5c34813c3b8128bc90ac6aa",
-              "small": "bb1b2eb5271576e249231db84118b4ac517765749654ecad5ff2e44ad32c5175",
-              "tiny": "431bec38bdb287ee7c3eb7e7ca7c4260dd3ab70bc1aefc06d5b818efb9480bea",
+              variant: sums[f"Umi-OCR-Win7-x64-PP-OCRv6-{variant}-CPU-Offline-candidate.zip"]
+              for variant in ("medium", "small", "tiny")
           }
+          # Include the actual upstream license texts for the distributed framework.
+          # Full source is in the companion asset; module-specific eligibility is still open.
+          qt_notices = {}
+          modules = {"qtbase", "qtdeclarative", "qtquickcontrols", "qtquickcontrols2",
+                     "qtgraphicaleffects", "qtimageformats", "qtsvg", "qtwebengine",
+                     "qtvirtualkeyboard", "qtlottie", "qtquicktimeline", "qtremoteobjects",
+                     "qtlocation", "qt3d"}
+          with tarfile.open(shared / "qt-everywhere-src-5.15.2.tar.xz", "r|xz") as tar:
+              for member in tar:
+                  parts = PurePosixPath(member.name).parts
+                  if not member.isfile():
+                      continue
+                  if (len(parts) == 3 and parts[1] in modules and parts[2].startswith("LICENSE.")) or member.name.endswith("/third_party/pdfium/LICENSE"):
+                      qt_notices["/".join(parts[1:])] = tar.extractfile(member).read()
+          for module in ("qtbase", "qtwebengine", "qtvirtualkeyboard", "qtlottie", "qtquicktimeline"):
+              assert any(n.startswith(module + "/") for n in qt_notices), module
+          assert any(n.endswith("/pdfium/LICENSE") for n in qt_notices)
+          (evidence / "qt-license-inventory.json").write_text(json.dumps(sorted(qt_notices), indent=2), encoding="utf-8")
+
           wheel_files = {}
           wheel_licenses = {}
           for wheel in Path("wheels").glob("*.whl"):
@@ -81,6 +124,7 @@ jobs:
               output = dist / archive.name.replace("-candidate.zip", "-source-separated-candidate.zip")
               with zipfile.ZipFile(archive) as zin, zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zout:
                   root, = {n.split("/")[0] for n in zin.namelist()}
+                  binary_commit = json.loads(zin.read(root + "/BuildInfo.txt"))["commit"]
                   prefix = root + "/Licenses/"
                   source_prefix = prefix + "Sources/"
                   records = []
@@ -122,13 +166,15 @@ jobs:
                   notices = notices.replace("in Sources.", "in the companion Corresponding-Sources-candidate.zip.")
                   notices += "\nThis is an engineering candidate, not a public release. The companion archive contains fixed-version Qt and PySide sources; exact correspondence and redistribution terms remain under review.\n"
                   zout.writestr(prefix + "THIRD-PARTY-NOTICES.txt", notices)
-                  zout.writestr(prefix + "CANDIDATE-STATUS.txt", "Engineering candidate. Original binary build: b51bb27ce01d71cb42353e3cda005ceb45938033. Source separation only; not Win7-tested or approved for distribution. Obtain the companion Corresponding-Sources-candidate.zip alongside these ZIPs. No source archive is required for runtime.\n")
+                  zout.writestr(prefix + "CANDIDATE-STATUS.txt", "Engineering candidate. Original binary build: " + binary_commit + ". Source separation only; not Win7-tested or approved for distribution. Obtain the companion Corresponding-Sources-candidate.zip alongside these ZIPs. No source archive is required for runtime.\n")
                   readme = Path("docs/offline-readme-zh-CN.txt").read_text(encoding="utf-8-sig").replace("medium", variant)
                   zout.writestr(root + "/Readme-zh-CN.txt", readme.encode("utf-8-sig"))
+                  for name, data in qt_notices.items():
+                      zout.writestr(prefix + "Qt-Notices/" + name, data)
                   for name, data in wheel_licenses.items():
                       zout.writestr(prefix + "Upstream-Wheel-Notices/" + name, data)
               inventory.append({"variant": variant, "name": output.name, "bytes": output.stat().st_size,
-                                "sha256": sha(output), "qt_pyside_native": records,
+                                "sha256": sha(output), "binary_commit": binary_commit, "qt_pyside_native": records,
                                 "model_sha256": model_hashes})
               print(variant, output.stat().st_size, sha(output), flush=True)
 
@@ -170,16 +216,15 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   gui:
+    needs: sources
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@main
         with:
-          name: win7-v6-gui-candidates
-          run-id: 47979741911
-          github-token: ${{ github.token }}
+          name: win7-source-separated-runtime-candidates
           path: candidates
-      - name: Launch original GUI and inspect candidate process windows
+      - name: Launch source-separated GUI and inspect candidate process windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -187,7 +232,7 @@ jobs:
           $results = @()
           foreach ($variant in 'medium','small','tiny') {
             $name = "Umi-OCR-Win7-x64-PP-OCRv6-$variant-CPU-Offline-candidate"
-            $zip = Join-Path $PWD "candidates/$name.zip"
+            $zip = Join-Path $PWD "candidates/$($name.Replace('-candidate','-source-separated-candidate')).zip"
             $directory = Join-Path $PWD "staged/$variant"
             Expand-Archive -LiteralPath $zip -DestinationPath $directory
             $root = Join-Path $directory $name
