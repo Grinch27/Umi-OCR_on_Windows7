@@ -111,8 +111,10 @@ jobs:
               original[0].get_pixmap(dpi=300, alpha=False).save(str(img))
           before = hashlib.sha256(src.read_bytes()).hexdigest()
           command = ["Umi-OCR-CLI.cmd", str(img), str(src), "--output-dir", str(out)]
-          proc = subprocess.run(["cmd.exe", "/d", "/c", subprocess.list2cmdline(command)],
-                                cwd=root, capture_output=True, encoding="utf-8", timeout=180)
+          # cmd.exe consumes its own command string, not CRT argv escaping.
+          command_line = 'cmd.exe /d /s /c "' + subprocess.list2cmdline(command) + '"'
+          proc = subprocess.run(command_line, cwd=root, capture_output=True,
+                                encoding="utf-8", timeout=180)
           print(proc.stdout, proc.stderr, flush=True)
           assert proc.returncode == 0, proc.stderr
           records = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
