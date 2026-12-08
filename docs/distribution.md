@@ -42,3 +42,20 @@ Avafly v0.3.1 [源码及 Release](https://github.com/Avafly/PaddleOCR-ncnn-CPP/r
 5. 如失败记录型号、Win7 SP1/CPU、启动错误原文及 Umi-OCR 日志；如出现 OpenGL 错误，优先记录默认后端结果，不先强制 software 或安装未经确认的组件。
 
 Win7 实机不具备时只能标记待验收，不能将 Windows 2025 Runner 结果冒充 Win7 验收。
+
+## 2026-12-08 UTC：可选 Qt 模块与再分发条件补充
+
+[Run 47985508731](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47985508731) 在固定 medium 源码分离候选包的临时副本上，扫描 171 个应用文件及 560 个其他 Qt QML 文件，对 Qt.labs.lottieqt、QtQuick.Timeline、QtQuick.VirtualKeyboard 及相关类型、环境变量做文本查找，均未发现匹配。三个待隔离模块分别有 3、3、9 个文件。原始及移出三目录后的副本均观察到正常响应的 Umi-OCR v2.1.5 主窗口，记录到各 73 个候选包路径内加载模块，均未加载上述三个插件。证据：[Artifact 16133678934](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47985508731/artifacts/16133678934)，SHA-256 935ffe9bffa1276c2dbaa4e72747555944c98eae934397e21c867721f058ed8a。
+
+这支持后续测试最小删除的方向，但不能证明运行时所有可达功能都不依赖这些模块。原始正式运行包保持不变；若实施裁减，应对新候选验证关键 GUI 页面、系统输入法、OCR/文档识别及 PDF 输出，不仅比较主窗口标题。裁减不能替代剩余组件的发行义务。
+
+实际 medium 的 19 个匹配 CRT 文件实例：
+- CPython runtime 内 vcruntime140.dll 和 vcruntime140_1.dll：14.28.29913.0（2 个）。
+- PySide2 和 shiboken2 内 concrt140、msvcp140、msvcp140_1、msvcp140_2、msvcp140_codecvt_ids、vcomp140、vcruntime140、vcruntime140_1：14.24.28127.4（16 个）。
+- shiboken2 内 ucrtbase.dll：10.0.14393.795（1 个）。
+
+按 [VS 2019 REDIST 清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)、[VS Community 2019 许可条款](https://visualstudio.microsoft.com/license-terms/mlt031819/) 和 [Microsoft CRT 再分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files) 核对实际发行者资格、文件适用版本及条件；文件版本和官方 Wheel 匹配不能代替资格证明。保持当前运行候选，若无再分发资格，可研究由用户在自己授权环境获取固定上游运行时并执行离线组包，或使用由用户单独取得的兼容 CRT（后一方案需要重新验证且不等同当前完整自包含运行包）。
+
+Qt 完整源码中还存在 qt_attribution.json，例如 qtbase 40 个、qtwebengine 6 个、qtvirtualkeyboard 4 个。正式发行应依据实际编译启用的第三方组件及许可证清单处理版权声明，不能只依赖模块根目录 LICENSE 和 PDFium/LICENSE。对应源码须包含适用构建/安装脚本与修改内容；同一下载位置独立提供源码归档可作为 GPLv3/AGPLv3 网络分发方式的一部分，但不自动满足全部条件（参见 [GPLv3 第 6 节](https://www.gnu.org/licenses/gpl-3.0.html) 及 [GNU FAQ](https://www.gnu.org/licenses/gpl-faq.html)）。MIT 上游项目与 GPLv3/AGPLv3 组件共存不是自动禁止，也不能据此把整个二进制发行物声明为仅 MIT。原 MIT 版权保留，具体组合和分发适用条款需明确。
+
+工程候选名称或 Artifact 而非 Release 的形式，本身不豁免分发义务；可访问范围及实际分发权利须确认。不要将上述候选视为已获公开再分发许可。
