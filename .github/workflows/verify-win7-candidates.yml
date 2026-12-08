@@ -70,7 +70,10 @@ jobs:
               return hashlib.sha256(data).hexdigest()
 
           def image_streams(doc, page):
-              return sorted(digest(doc.xref_stream_raw(x[0])) for x in page.get_images())
+              return sorted([{"raw": digest(doc.xref_stream_raw(x[0])),
+                              "decoded": digest(doc.xref_stream(x[0])),
+                              "filter": doc.xref_get_key(x[0], "Filter")[1]} for x in page.get_images()],
+                            key=lambda row: (row["decoded"], row["raw"]))
 
           def contents(doc, page):
               return [digest(doc.xref_stream(x)) for x in page.get_contents()]
@@ -81,7 +84,15 @@ jobs:
                   x, y = a[0], b[0]
                   assert x.rect == y.rect and x.mediabox == y.mediabox
                   assert x.cropbox == y.cropbox and x.rotation == y.rotation
-                  assert image_streams(a, x) == image_streams(b, y), "image stream changed"
+                  before, after = image_streams(a, x), image_streams(b, y)
+                  print(json.dumps({"image_before": before, "image_after": after}), flush=True)
+                  assert len(before) == len(after)
+                  for old_image, new_image in zip(before, after):
+                      assert old_image["decoded"] == new_image["decoded"], "decoded image changed"
+                      if old_image["filter"] != "null":
+                          assert old_image["raw"] == new_image["raw"], "compressed image stream changed"
+                      elif old_image["raw"] != new_image["raw"]:
+                          assert new_image["filter"] == "/FlateDecode", "unexpected image encoding change"
                   old = contents(a, x)
                   assert contents(b, y)[:len(old)] == old, "original content changed"
                   assert x.get_pixmap(dpi=144).samples == y.get_pixmap(dpi=144).samples, "pixels changed"
@@ -101,7 +112,8 @@ jobs:
                       fonts.append(entry[3])
                   assert fonts, "missing non-embedded Identity-H + ToUnicode font"
                   return {"text": text, "search_hits": len(hits), "fonts": fonts,
-                          "image_streams": image_streams(b, y), "pixels_equal": True,
+                          "image_before": before, "image_after": after, "raw_images_equal": before == after,
+                          "decoded_images_equal": True, "pixels_equal": True,
                           "original_contents_equal": True, "geometry_equal": True,
                           "invisible_text": True, "nonembedded_identity_h_tounicode": True,
                           "output_bytes": output.stat().st_size}
@@ -146,6 +158,13 @@ jobs:
               output = write(source, directory, "scan", result)
               scan = verify_layer(source, output, expected)
               print(json.dumps({"scan": scan}, ensure_ascii=True), flush=True)
+              compressed = directory / "compressed.pdf"
+              with fitz.open(str(source)) as doc:
+                  doc.save(str(compressed), deflate_images=True)
+              compressed_output = write(compressed, directory, "compressed-scan", result)
+              compressed_report = verify_layer(compressed, compressed_output, expected)
+              assert compressed_report["raw_images_equal"], "precompressed source bytes changed"
+              print(json.dumps({"compressed_scan": compressed_report}, ensure_ascii=True), flush=True)
               unicode_text = "中文㐂𠀀"
               blank = directory / "blank.pdf"
               with fitz.open() as doc:
