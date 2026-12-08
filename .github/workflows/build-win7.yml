@@ -1,5 +1,5 @@
-# Next: verify model archive paths/dictionaries and construct independent GUI ZIPs.
-# Win7 execution and redistribution eligibility are not established by this workflow.
+# Build independent v6 GUI candidates; Win7 execution and redistribution eligibility remain unverified.
+# Keep the successful engine and pinned source inputs shared within one run.
 name: Build Win7 CPU OCR
 on:
   push:
@@ -37,6 +37,15 @@ jobs:
           name: win7-v6-input-inventory
           path: evidence/
           if-no-files-found: warn
+      - name: Upload shared GUI and model inputs
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-shared-package-inputs
+          path: |
+            rapid.7z.exe
+            v6-models.tar.gz
+          compression-level: 0
+          if-no-files-found: error
   engine:
     runs-on: ubuntu-24.04
     container: debian:trixie
@@ -89,4 +98,245 @@ jobs:
         with:
           name: win7-avx2-engine-candidate
           path: work/out/engine/ppocr_ocr_cpu.exe
+          if-no-files-found: error
+      - name: Upload corresponding engine source inputs
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-engine-source-inputs
+          path: |
+            work/ncnn.tar.gz
+            work/opencv.tar.gz
+            work/engine.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+  packages:
+    needs: [model-inputs, engine]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@main
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-avx2-engine-candidate
+          path: engine
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-shared-package-inputs
+          path: inputs
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-engine-source-inputs
+          path: sources
+      - name: Restore GUI, model and corresponding source inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rapid models-source wheels evidence dist sources
+          (cd inputs && sha256sum -c <<'SUMS'
+          659c55896c32a5e019dc7bde1713d0e5c73186a2c653bed84c4480fa1795b722  rapid.7z.exe
+          42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7  v6-models.tar.gz
+          SUMS
+          )
+          7z x inputs/rapid.7z.exe -orapid -y > evidence/rapid-extract.txt
+          tar -xzf inputs/v6-models.tar.gz -C models-source
+          python -m pip download --no-deps --only-binary=:all: --platform win_amd64 --python-version 38 --implementation cp --abi abi3 --dest wheels PyMuPDF==1.24.11
+          (cd wheels && echo '745ce77532702d6ddeeecb47306d3669629aa5ff82708318cd652881f493b0ba  PyMuPDF-1.24.11-cp38-abi3-win_amd64.whl' | sha256sum -c)
+          curl -fL --retry 2 --max-time 120 -o noto-sc.otf https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+          echo '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b  noto-sc.otf' | sha256sum -c
+          python -m pip install fonttools==4.56.0
+          python tools/make_search_font.py noto-sc.otf UmiOCRSearch-Regular.otf
+          echo '9b11c48136785c2451c77244ad32fb361fc3f302581e6220843d849008c598c4  UmiOCRSearch-Regular.otf' | sha256sum -c
+          python - <<'PY'
+          import json
+          import urllib.request
+          from pathlib import Path
+          with urllib.request.urlopen("https://pypi.org/pypi/PyMuPDF/1.24.11/json", timeout=60) as response:
+              metadata = json.load(response)
+          source, = [x for x in metadata["urls"] if x["packagetype"] == "sdist"]
+          assert source["digests"]["sha256"] == "6e45e57f14ac902029d4aacf07684958d0e58c769f47d9045b2048d0a3d20155"
+          urllib.request.urlretrieve(source["url"], Path("sources/PyMuPDF-1.24.11.tar.gz"))
+          PY
+          curl -fL --retry 2 --max-time 300 -o sources/mupdf-1.24.10-source.tar.gz https://mupdf.com/downloads/archive/mupdf-1.24.10-source.tar.gz
+          curl -fL --retry 2 --max-time 120 -o sources/umi-runtime-source.tar.gz https://codeload.github.com/hiroi-sora/Umi-OCR_runtime_windows/tar.gz/8fdd5b2e4e6c288455809f283484c50dbc9f798b
+          (cd sources && sha256sum -c <<'SUMS'
+          6e45e57f14ac902029d4aacf07684958d0e58c769f47d9045b2048d0a3d20155  PyMuPDF-1.24.11.tar.gz
+          939285b5f97caf770fd46cbe7e6cc3a695ab19bb5bfaf5712904549cef390b7b  mupdf-1.24.10-source.tar.gz
+          2a9f224aab5f016ce790d0bb4f90c495ce4ed5620a9617e4ca522cbc5ca331d1  ncnn.tar.gz
+          9a7c11f924eff5f8d8070e297b322ee68b9227e003fd600d4b8122198091665f  opencv.tar.gz
+          d6c66697dd62b8a759c57eb6bc173359562a7313c3e9e5788ff5dab4ddfe90c5  engine.tar.gz
+          SUMS
+          )
+          curl -fL --retry 2 --max-time 120 -o sources/avafly-license.txt https://raw.githubusercontent.com/Avafly/PaddleOCR-ncnn-CPP/v0.3.1/LICENSE
+          curl -fL --retry 2 --max-time 120 -o sources/paddleocr-license.txt https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/LICENSE
+          git archive --format=tar.gz --output=sources/project-source.tar.gz HEAD
+          sha256sum sources/* > evidence/source-sha256.txt
+      - name: Assemble independent GUI candidates and test bundled runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          # Win7 launch, actual Qt scene rendering and redistribution eligibility
+          # remain open. Test the embedded Python, known Chinese text and model
+          # paths on the modern Windows runner without changing OCR precision.
+          import hashlib
+          import json
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+          import zipfile
+
+          root = Path.cwd()
+          baseline, = list((root / "rapid").rglob("UmiOCR-data"))
+          overlay = root / "overlays/umi"
+          source = root / "models-source/PaddleOCR-ncnn-CPP"
+          model_dir = source / "models"
+          image = next(source.rglob("ocr_img1.png"))
+          wheel, = list((root / "wheels").glob("*.whl"))
+          evidence = root / "evidence"
+          dist = root / "dist"
+          smoke = root / "smoke.py"
+          smoke.write_text("""
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          import time
+
+          sys.path.insert(0, str(Path.cwd()))
+          import main
+          main.initRuntimeEnvironment()
+          sys.path.insert(0, str(Path.cwd() / "py_src/imports"))
+          import fitz
+          from PySide2 import QtCore, QtGui, QtQuick, QtQml
+          assert sys.version_info[:3] == (3, 8, 10), sys.version
+          assert fitz.VersionBind == "1.24.11", fitz.VersionBind
+          assert QtCore.qVersion() == "5.15.2", QtCore.qVersion()
+          plugin = Path.cwd() / "plugins/PPOCR-ncnn-CPU/ppocr_ocr.py"
+          spec = importlib.util.spec_from_file_location("ocr_plugin", plugin)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          api = module.Api({"num_threads": 2})
+          expected = "中华人民共和国"
+          doc = fitz.open()
+          page = doc.new_page(width=540, height=160)
+          page.insert_font(fontname="noto", fontfile=sys.argv[2])
+          page.insert_text((24, 100), expected, fontsize=48, fontname="noto")
+          png = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False).tobytes("png")
+          doc.close()
+          sample = fitz.open()
+          page = sample.new_page(width=540, height=160)
+          page.insert_image(page.rect, stream=png)
+          sample.save(sys.argv[3])
+          sample.close()
+          report = {"python": sys.version, "pymupdf": fitz.VersionBind,
+                    "qt": QtCore.qVersion(), "expected_chinese": expected, "results": []}
+          try:
+              error = api.start({"max_side_len": 2880, "enable_cls": True})
+              if error:
+                  raise RuntimeError(error)
+              for name, payload in (("english", Path(sys.argv[1]).read_bytes()), ("chinese", png)):
+                  start = time.monotonic()
+                  result = api.runBytes(payload)
+                  report["results"].append({"sample": name, "seconds": time.monotonic() - start,
+                                            "result": result})
+                  if result["code"] != 100 or not result["data"]:
+                      raise RuntimeError(result)
+              english = "".join(x["text"] for x in report["results"][0]["result"]["data"])
+              assert "Hello OCR!" in english, english
+              chinese = "".join(x["text"] for x in report["results"][1]["result"]["data"])
+              report["chinese_exact"] = "".join(chinese.split()) == expected
+          finally:
+              api.stop()
+              print(json.dumps(report, ensure_ascii=True), flush=True)
+          """.lstrip(), encoding="utf-8")
+          qt_code = (
+              "import sys; sys.path.insert(0, '.'); import main; main.initRuntimeEnvironment(); "
+              "from PySide2.QtGui import QGuiApplication,QOpenGLContext,QOffscreenSurface; "
+              "app=QGuiApplication([]); ctx=QOpenGLContext(); created=ctx.create(); "
+              "surface=QOffscreenSurface(); surface.setFormat(ctx.format()); surface.create(); "
+              "print('context_created=',created,'surface_valid=',surface.isValid(),"
+              "'make_current=',ctx.makeCurrent(surface) if created and surface.isValid() else False)"
+          )
+          for variant in ("medium", "small", "tiny"):
+              target = root / "staged" / f"Umi-OCR-Win7-x64-PP-OCRv6-{variant}-CPU-Offline-candidate"
+              shutil.copytree(baseline.parent, target)
+              data = target / "UmiOCR-data"
+              plugins = data / "plugins"
+              original, = list(plugins.iterdir())
+              assert original.name == "win7_x64_RapidOCR-json", original
+              shutil.rmtree(original)
+              shutil.copytree(overlay, target, dirs_exist_ok=True)
+              plugin = plugins / "PPOCR-ncnn-CPU"
+              shutil.copy2(root / "engine/ppocr_ocr_cpu.exe", plugin)
+              (plugin / "models").mkdir()
+              dictionary = "ppocr_keys_v6_tiny.txt" if variant == "tiny" else "ppocr_keys_v6.txt"
+              stems = (f"PP_OCRv6_{variant}_det", f"PP_OCRv6_{variant}_rec", "PP_LCNet_x0_25_textline_ori")
+              names = [stem + ext for stem in stems for ext in (".param", ".bin")] + [dictionary]
+              for name in names:
+                  shutil.copy2(model_dir / name, plugin / "models" / name)
+              for name in ("ppocr_ocr.py", "ppocr_ocr_config.py"):
+                  p = plugin / name
+                  p.write_text(p.read_text(encoding="utf-8").replace("medium", variant).replace("ppocr_keys_v6.txt", dictionary), encoding="utf-8")
+              for p in (data / "Help-zh-CN.txt",):
+                  if p.is_file():
+                      p.write_text(p.read_text(encoding="utf-8-sig").replace("medium", variant), encoding="utf-8-sig")
+              site = data / "site-packages"
+              for p in list(site.glob("PyMuPDF-*.dist-info")) + list(site.glob("pymupdf-*.dist-info")) + [site / "fitz", site / "pymupdf"]:
+                  if p.is_dir():
+                      shutil.rmtree(p)
+              with zipfile.ZipFile(wheel) as z:
+                  z.extractall(site)
+              fonts = data / "fonts"
+              fonts.mkdir(exist_ok=True)
+              shutil.copy2(root / "UmiOCRSearch-Regular.otf", fonts)
+              licenses = target / "Licenses"
+              shutil.copytree(root / "licenses", licenses, dirs_exist_ok=True)
+              shutil.copytree(root / "sources", licenses / "Sources", dirs_exist_ok=True)
+              note = licenses / "CANDIDATE-STATUS.txt"
+              note.write_text("Engineering candidate, not an approved release. Models: Avafly v0.3.1 conversions of PaddleOCR v6; upstream notices are supplied. Qt/PySide corresponding source availability, model conversion redistribution, all bundled component notices and Win7 operation require final review. The optional Microsoft MSU is not bundled.\n", encoding="utf-8")
+              readme = (root / "docs/offline-readme-zh-CN.txt").read_text(encoding="utf-8-sig").replace("medium", variant)
+              readme = readme.replace("Support\\Windows6.1-KB2999226-x64.msu 是微软提供的离线备用更新。", "本候选包未附带 KB2999226；缺少 UCRT 时请从微软官方来源取得更新。")
+              readme = readme.replace("“示0101民初1234号”“18320.50元”或“2026年11月28日”", "“中华人民共和国”")
+              (target / "Readme-zh-CN.txt").write_text(readme, encoding="utf-8-sig")
+              (target / "Test").mkdir(exist_ok=True)
+              runtime = data / "runtime/python.exe"
+              assert runtime.is_file() and (target / "Umi-OCR.exe").is_file()
+              command = [str(runtime), "-c", "import sys; exec(compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv.pop(1), 'exec'))",
+                         str(smoke), str(image), str(root / "noto-sc.otf"), str(target / "Test/Sample.pdf")]
+              result = subprocess.run(command, cwd=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+              (evidence / f"{variant}-runtime.log").write_bytes(result.stdout)
+              print(result.stdout.decode("utf-8", errors="replace"), flush=True)
+              result.check_returncode()
+              try:
+                  qt = subprocess.run([str(runtime), "-c", qt_code], cwd=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                  (evidence / f"{variant}-qt.log").write_bytes(qt.stdout + f"\nexit={qt.returncode}\n".encode())
+              except subprocess.TimeoutExpired as exc:
+                  (evidence / f"{variant}-qt.log").write_bytes((exc.stdout or b"") + b"\ntimeout\n")
+              # Diagnostic outputs must not leak runtime-generated user settings into the package.
+              # Assemble ZIP from the staged candidate; final GUI/Win7 validation remains pending.
+              info = {"variant": variant, "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                      "engine_sha256": hashlib.sha256((plugin / "ppocr_ocr_cpu.exe").read_bytes()).hexdigest(),
+                      "status": "engineering candidate; not Win7-tested or release-approved"}
+              (target / "BuildInfo.txt").write_text(json.dumps(info, indent=2), encoding="utf-8")
+              archive = shutil.make_archive(str(dist / target.name), "zip", target.parent, target.name)
+              print(archive, flush=True)
+          PY
+          sha256sum dist/*.zip | tee evidence/package-sha256.txt
+      - name: Upload packaging evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-package-evidence
+          path: evidence/
+          if-no-files-found: warn
+      - name: Upload independent GUI candidate ZIPs
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-v6-gui-candidates
+          path: dist/*.zip
+          compression-level: 0
           if-no-files-found: error
