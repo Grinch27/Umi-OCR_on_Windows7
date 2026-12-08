@@ -141,3 +141,15 @@ CRT 补充：直接检查最新 medium ZIP 中的实际 DLL 文件，按 vcrunti
 下一步优先实际发行条件：以独立 Win7 SP1 x64 测试机分别对三个既有候选执行断网GUI启动、默认300 DPI真实文档识别、中文搜索/复制及页面核对，记录CPU、系统更新、图形后端及错误。发行者须确认适用微软运行库再分发权利及版本/文件范围，不要求提供许可证密钥或账户凭据。Qt/PDFium 对应源码、适用构建脚本及实际第三方通知，PyMuPDF/MuPDF 对应源码及 AGPL 条件、Avafly 转换模型来源和修改通知仍需确认；不以候选包名称、现代Windows通过或源文件存在代替发行资格。README及仓库离线说明统一部署条件；已经构建的运行ZIP内旧说明未重新组包。
 
 本轮无正式构建、无运行文件修改、无正式Release。
+
+## 2026-12-08 UTC：PDFium 重点通知及模型来源候选
+
+[Run 48017217131](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48017217131)（Workflow 445213377、Job 147309092026 success、Commit `914260755430822e1a5e6414845fc0ef22abb8d8`）仅下载既有对应源码 Artifact，提取45个Qt源文件：25个许可证/归属资料、20个构建或头文件，全部26个明确要求的路径均在归档找到（missing_exact为空）。[Artifact 16147926626](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48017217131/artifacts/16147926626) 为201317 bytes，SHA-256 7a82a2b23b2393ad4b9b80f709aa3c690ae6413d2c344ea21a33031a27badbe2；本地下载后ZIP完整性、45项索引散列均匹配。实际归档的8个PDFium GN文件Git blob散列与前轮读取的v5.15.2固定标签一致。未编译Qt、未重新组包。
+
+实际来源：PDFium内部lcms（头文件2.9rc3、MIT）、libopenjpeg20（BSD双条款）、agg23（2.3、原版权许可）、libtiff（原Leffler/SGI许可）均从实际头文件取证；内部libpng16头文件标示1.6.37。Chromium外部libjpeg_turbo 2.0.1、zlib 1.2.11、ICU 65.1、FreeType revision 13c0df80dca59ce2ef3ec125b08c5b6ea485535c、Skia（README版本unknown）有独立元数据/许可证。实际Chromium third_party/BUILD.gn 的jpeg目标按系统JPEG、libjpeg-turbo或libjpeg配置选择；归档有libjpeg-turbo而无独立libjpeg目录。FreeType/Skia及XFA、V8等实际历史Wheel配置仍未确认；不以这些来源推定全部实际链接。Chat本地交付pdfium-notice-increment-r16.zip（61675 bytes，SHA-256 d18c168844a35cd899d5fd7fdd3853d104788315e742ad3f95ecd7d18aa196fb），包含25个完整资料和4个原始头部许可摘录、README及索引，补充前轮候选，不加入现有运行ZIP，非最终通知。
+
+模型来源：[Avafly v0.3.1 README](https://github.com/Avafly/PaddleOCR-ncnn-CPP/blob/v0.3.1/README.md) 与 [MIT LICENSE](https://github.com/Avafly/PaddleOCR-ncnn-CPP/blob/v0.3.1/LICENSE) 已回读。对应源码中的72个tar成员包含推理实现与config.json（默认medium、768检测边长、fp16=false），此为Avafly演示推理配置而非模型转换参数。未发现明确转换脚本；名字中convert/export命中的文件为第三方日志转换器和clipper头文件。实际输入清单 [Artifact 16133893835](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/47984445823/artifacts/16133893835) 包含7个所选模型param/bin和字典，未列出转换脚本；固定archive.tar.gz SHA-256 42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7。正式构建固定commit的workflow用shutil.copy2直接复制，不在本仓库转换权重。当前7个[PaddlePaddle官方模型卡](https://huggingface.co/PaddlePaddle)（PP-OCRv6_{medium,small,tiny}_{det,rec}和PP-LCNet_x0_25_textline_ori）均声明Apache-2.0；源码MIT不自动改变原权重适用条款。按[Apache-2.0第4节](https://www.apache.org/licenses/LICENSE-2.0.html)保留适用许可、版权、修改说明及原有适用NOTICE；并不要求仅因缺少转换命令重新转换。具体转换输入revision、散列、原适用通知及上游转换权利尚待确认。
+
+Chat本地交付model-provenance-candidate-r16.zip（7439 bytes，SHA-256 c8b5db048345884f66826bb1af819517a0e1feaadccf083f9362c197ff9c9a9d）。包含实际三个运行ZIP的21个模型/字典文件实例（16个不同文件名）散列、7个官方模型卡入口、既有Avafly和PaddleOCR许可证原文。没有在本轮重新下载转换归档进行逐字节对照；不能把历史build-info的旧param散列当作新包散列。两个本地候选包未上传仓库，不是发行许可结论。
+
+发行前最小条件：实际三型号Win7断网GUI/OCR/PDF通过；发行者确认适用微软CRT再分发许可及实际文件范围（不提供密钥/凭据）；形成经审查的第三方通知与对应源码交付（包括适用构建、安装脚本及修改）；确认转换权重适用许可和通知。原ZIP、模型、Qt、CRT、GUI及PDF Writer不变，未发布Release。
