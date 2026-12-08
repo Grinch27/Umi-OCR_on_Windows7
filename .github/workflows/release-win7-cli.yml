@@ -1,0 +1,92 @@
+# Stage the exact successful trimmed CLI ZIPs; no rebuild or public release.
+# Real Win7 and redistribution acceptance remain pending. Never modify the GUI draft.
+name: Prepare Win7 CLI RC1 draft
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-win7-cli.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: win7-cli-rc1-draft
+  cancel-in-progress: false
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v2.1.5-win7-ppocrv6-cli-rc1
+    steps:
+      - name: Stage exact successful CLI ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cat > release-notes.md <<'NOTES'
+          Umi-OCR 2.1.5 / Windows 7 SP1 x64 / PP-OCRv6 / CPU-only / offline CLI.
+
+          **Unpublished engineering candidate. Do not publish until real Win7 acceptance and applicable redistribution requirements are satisfied.**
+
+          Three independent CLI packages: medium, small and tiny. GUI is not included.
+          Use Umi-OCR-CLI.cmd; default 300 DPI and 2 threads. Image OCR returns JSON Lines; PDF OCR creates a separate searchable Layered PDF without overwriting an existing output.
+          Requires AVX2/F16C/FMA and compatible Win7 system updates. Tested on modern Windows, not actual Win7.
+          [Usage and acceptance documentation](https://github.com/Grinch27/Umi-OCR_on_Windows7/blob/295d129a46b8ee8df07a2330e1ed0ae6042d1115/docs/cli-delivery.md).
+
+          CLI build: [Run 48088802041](https://github.com/Grinch27/Umi-OCR_on_Windows7/actions/runs/48088802041), commit 7d077b007bd9c89d61f59a5b4a0ae096b4c6d3a3.
+          Original binary build: Run 47984445823, commit a4c06ba0b695359f355d9c35fd8469ce77646c9c.
+          PDF geometry evidence: Run 48089400189. Delivery path evidence: Run 48090036524.
+          Original corresponding-source candidate: Artifact 16133903235 of Run 47984445823; CLI additions are in the CLI build commit. Final corresponding-source and notices remain to be resolved before publication.
+          NOTES
+          printf '\nRelease staging commit: %s (not the binary build commit).\n\nSHA-256 (ZIP bytes unchanged; filename only changed):\n' "$GITHUB_SHA" >> release-notes.md
+          while read -r variant artifact outer digest size; do
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$variant.outer.zip"
+            printf '%s  %s\n' "$outer" "$variant.outer.zip" | sha256sum -c
+            src="Umi-OCR-Win7-x64-CLI-PP-OCRv6-$variant-CPU-Offline-candidate.zip"
+            name="Umi-OCR-Win7-x64-CLI-PP-OCRv6-$variant-CPU-Offline.zip"
+            unzip -p "$variant.outer.zip" "$src" > "dist/$name"
+            printf '%s  %s\n' "$digest" "dist/$name" | sha256sum -c
+            test "$(stat -c %s "dist/$name")" = "$size"
+            printf '\n- %s: %s (%s bytes; original Artifact %s)\n' "$name" "$digest" "$size" "$artifact" >> release-notes.md
+          done <<'SUMS'
+          medium 16178364699 3f4cbda08e01bbe67f562f57930dfc249797a2f49d1a2b430da2759d9672126b 82113292695241803a270a251421dd87d6a2bcd9e669dda842d43dc07870bc0a 99263964
+          small 16178334557 ca055fe1e45cbbbd9005988bf0eee801526cf672284fc7bcd6ef298e32b352bf 894d5b2fa157a22ac9ad53fabfdd4968963604a2e558d71741e7fbbbbdfa9c8f 68666425
+          tiny 16181110432 269468db3eb55ed0478cf4c8551f5868e0815efcd59e3aa48bb3801a92e61642 08743fbc3cf5b4e74149bc92521b15ed75d416b24a9b8f7d5bb78d0988b9ce6f 59154988
+          SUMS
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Create independent CLI draft and upload exactly three assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\")" > existing.json
+          test ! -s existing.json
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)' >/dev/null
+          jq -n --arg tag "$TAG" --arg target "$GITHUB_SHA" --rawfile body release-notes.md \
+            '{tag_name:$tag,target_commitish:$target,name:"Umi-OCR 2.1.5 Win7 CLI - PP-OCRv6 RC1",body:$body,draft:true,prerelease:true,make_latest:"false"}' > request.json
+          status="$(curl -sS -o release.json -D response-headers.txt -w '%{http_code}' \
+            -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            --data-binary @request.json "https://api.github.com/repos/$GH_REPO/releases")"
+          printf 'POST releases HTTP %s\n' "$status"
+          if [[ "$status" != 201 ]]; then
+            jq '{message,documentation_url,status,errors}' release.json
+            exit 1
+          fi
+          jq -e --arg target "$GITHUB_SHA" --arg tag "$TAG" \
+            '.draft == true and .prerelease == true and .target_commitish == $target and .tag_name == $tag and (.assets | length == 0)' release.json >/dev/null
+          id="$(jq -r .id release.json)"
+          gh release upload "$TAG" dist/*.zip
+          gh api "repos/$GH_REPO/releases/$id" > release.json
+          jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == true and .prerelease == true and (.assets | length == 3)' release.json >/dev/null
+          for file in dist/*.zip; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            size="$(stat -c %s "$file")"
+            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" \
+              'any(.assets[]; .name == $name and .digest == $digest and .size == $size and .state == "uploaded")' release.json >/dev/null
+          done
+          jq '{id,html_url,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{id,name,size,digest,state}]}' release.json
