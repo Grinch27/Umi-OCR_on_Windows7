@@ -6,11 +6,13 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/build-win7.yml'
+      - '.github/workflows/stage-win7-candidates.yml'
       - 'tools/**'
       - 'overlays/**'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   model-inputs:
     runs-on: ubuntu-24.04
@@ -340,3 +342,9 @@ jobs:
           path: dist/*.zip
           compression-level: 0
           if-no-files-found: error
+
+  source-separated:
+    needs: packages
+    uses: ./.github/workflows/stage-win7-candidates.yml
+    with:
+      source_run: ${{ github.run_id }}
