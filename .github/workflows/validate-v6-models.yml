@@ -1,0 +1,166 @@
+# Verify the three v6 model contracts using the already-built Win7-targeted EXE.
+# A current Windows runner is not a Win7 host. This job stages model-specific
+# plugins and records evidence, not complete deployment packages or releases.
+name: Validate Win7 v6 models
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/validate-v6-models.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  models:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@main
+      - name: Reuse successful Win7-targeted engine
+        uses: actions/download-artifact@main
+        with:
+          name: win7-avx2-engine-candidate
+          run-id: 47864556644
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Acquire pinned model archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence models-source
+          curl -fL --retry 2 --max-time 300 -o models.tar.gz https://github.com/Avafly/PaddleOCR-ncnn-CPP/releases/download/v0.3.1/archive.tar.gz
+          echo '42f2cec80213da64a6355afc8798755cb20d0197b28fffec0cb02ef363a49fc7  models.tar.gz' | sha256sum -c
+          tar -xzf models.tar.gz -C models-source
+          sha256sum engine/ppocr_ocr_cpu.exe | tee evidence/engine-sha256.txt
+      - name: Stage independent plugins and run real CPU inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import importlib.util
+          import json
+          from pathlib import Path
+          import shutil
+          import sys
+          import time
+
+          root = Path.cwd()
+          overlay = root / "overlays/umi/UmiOCR-data"
+          source = root / "models-source/PaddleOCR-ncnn-CPP"
+          models = source / "models"
+          plugin = overlay / "plugins/PPOCR-ncnn-CPU"
+          sys.path.insert(0, str(overlay / "py_src/imports"))
+          images = [next(source.rglob(name)) for name in ("ocr_img1.png", "ocr_img3.png")]
+          report = {}
+          for variant in ("medium", "small", "tiny"):
+              entry = report[variant] = {"files": {}, "inference": []}
+              api = None
+              try:
+                  target = root / "staged" / variant / "UmiOCR-data/plugins/PPOCR-ncnn-CPU"
+                  shutil.copytree(plugin, target)
+                  shutil.copy2(root / "engine/ppocr_ocr_cpu.exe", target)
+                  (target / "models").mkdir()
+                  dictionary = "ppocr_keys_v6_tiny.txt" if variant == "tiny" else "ppocr_keys_v6.txt"
+                  stems = [f"PP_OCRv6_{variant}_det", f"PP_OCRv6_{variant}_rec",
+                           "PP_LCNet_x0_25_textline_ori"]
+                  names = [stem + ext for stem in stems for ext in (".param", ".bin")] + [dictionary]
+                  for name in names:
+                      path = models / name
+                      assert path.is_file() and path.stat().st_size, name
+                      shutil.copy2(path, target / "models" / name)
+                      entry["files"][name] = {"size": path.stat().st_size,
+                                              "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                  keys = (models / dictionary).read_text(encoding="utf-8").splitlines()
+                  rec = (models / (stems[1] + ".param")).read_text(encoding="utf-8").splitlines()
+                  det = (models / (stems[0] + ".param")).read_text(encoding="utf-8").splitlines()
+                  entry.update(dictionary_lines=len(keys), first_key=keys[0], last_key=keys[-1],
+                               rec_input=rec[2:5], rec_tail=rec[-5:], det_input=det[2:5], det_tail=det[-5:])
+                  # Fixed model-specific copies; the source repository remains the medium baseline.
+                  for name in ("ppocr_ocr.py", "ppocr_ocr_config.py"):
+                      path = target / name
+                      code = path.read_text(encoding="utf-8").replace("medium", variant)
+                      code = code.replace("ppocr_keys_v6.txt", dictionary)
+                      path.write_text(code, encoding="utf-8")
+                  spec = importlib.util.spec_from_file_location("ocr_" + variant, target / "ppocr_ocr.py")
+                  module = importlib.util.module_from_spec(spec)
+                  spec.loader.exec_module(module)
+                  api = module.Api({"num_threads": 2})
+                  start = time.monotonic()
+                  error = api.start({"max_side_len": 2880, "enable_cls": True})
+                  entry["startup_seconds"] = time.monotonic() - start
+                  if error:
+                      raise RuntimeError(error)
+                  for image in images:
+                      start = time.monotonic()
+                      result = api.runBytes(image.read_bytes())
+                      record = {"image": image.name, "seconds": time.monotonic() - start,
+                                "code": result["code"], "data": result["data"]}
+                      entry["inference"].append(record)
+                      if result["code"] != 100 or not result["data"]:
+                          raise RuntimeError(f"{image.name}: {result}")
+                  entry["status"] = "success"
+              except Exception as exc:
+                  entry["status"] = "failure"
+                  entry["error"] = repr(exc)
+              finally:
+                  if api is not None:
+                      api.stop()
+                  print(json.dumps({variant: entry}, ensure_ascii=True), flush=True)
+                  (root / "evidence/model-contract.json").write_text(
+                      json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+          if any(item["status"] != "success" for item in report.values()):
+              raise SystemExit(1)
+          PY
+      - name: Inspect GUI assembly inputs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence rapid wheels
+          curl -fL --retry 2 --max-time 300 -o rapid.7z.exe https://github.com/hiroi-sora/Umi-OCR/releases/download/v2.1.5/Umi-OCR_Rapid_v2.1.5.7z.exe
+          echo '659c55896c32a5e019dc7bde1713d0e5c73186a2c653bed84c4480fa1795b722  rapid.7z.exe' | sha256sum -c
+          7z x rapid.7z.exe -orapid -y > evidence/rapid-extract.txt
+          python -m pip download --no-deps --only-binary=:all: --platform win_amd64 --python-version 38 --implementation cp --abi abi3 --dest wheels PyMuPDF==1.24.11
+          curl -fL --retry 2 --max-time 120 -o noto-sc.otf https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+          echo '2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b  noto-sc.otf' | sha256sum -c
+          python -m pip install fonttools==4.56.0
+          python tools/make_search_font.py noto-sc.otf UmiOCRSearch-Regular.otf
+          sha256sum UmiOCRSearch-Regular.otf | tee evidence/font-sha256.txt
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          root = Path("rapid")
+          data = list(root.rglob("UmiOCR-data"))
+          assert len(data) == 1, data
+          data = data[0]
+          wheel = next(Path("wheels").glob("*.whl"))
+          expected = {
+              "pymupdf/_extra.pyd": "c6cac297a27b152271f87b69c461d35ce28f03426d5f18be51391717f25d0e0a",
+              "pymupdf/_mupdf.pyd": "823b3518df7701f37da1ccfb880da994b1f9e995692fb033c80abba33374f318",
+              "pymupdf/mupdfcpp64.dll": "2c75f2d3244b23350874ba77c42e63b0ac385b04372a44def04ecb585ac7afb4",
+          }
+          with ZipFile(wheel) as archive:
+              actual = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in expected}
+          report = {"rapid_data": str(data),
+                    "rapid_plugins": sorted(x.name for x in (data / "plugins").iterdir()),
+                    "runtime_executables": sorted(str(x.relative_to(data)) for x in data.rglob("python*.exe")),
+                    "wheel": wheel.name, "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+                    "wheel_binary_sha256": actual, "matches_historical": actual == expected,
+                    "font_sha256": hashlib.sha256(Path("UmiOCRSearch-Regular.otf").read_bytes()).hexdigest()}
+          print(json.dumps(report, indent=2))
+          Path("evidence/gui-inputs.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          PY
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-v6-model-validation
+          path: evidence/
+          if-no-files-found: warn
