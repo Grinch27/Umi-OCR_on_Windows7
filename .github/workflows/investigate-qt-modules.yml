@@ -1,0 +1,114 @@
+# Test optional Qt QML modules only in a disposable copy of a known candidate.
+# Startup and static references do not establish full GUI coverage or licensing clearance.
+name: Investigate optional Qt QML dependencies
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/investigate-qt-modules.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  modules:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@main
+        with:
+          name: win7-source-separated-runtime-candidates
+          run-id: 47983318033
+          github-token: ${{ github.token }}
+          path: candidates
+      - name: Inspect candidate QML references and optional modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY'
+          import hashlib
+          import json
+          import re
+          from pathlib import Path
+          import zipfile
+
+          archive = Path("candidates/Umi-OCR-Win7-x64-PP-OCRv6-medium-CPU-Offline-source-separated-candidate.zip")
+          with archive.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == "093b961a93250422763cda3188c4f7e1ad8d41a0a8d058ee3056f61ddd173ad2"
+          with zipfile.ZipFile(archive) as z:
+              z.extractall("staged")
+          root, = Path("staged").iterdir()
+          data = root / "UmiOCR-data"
+          qml = data / "site-packages/PySide2/qml"
+          names = ("Qt/labs/lottieqt", "QtQuick/Timeline", "QtQuick/VirtualKeyboard")
+          targets = [qml / name for name in names]
+          assert all(p.is_dir() for p in targets)
+          pattern = re.compile(r"Qt\.labs\.lottieqt|QtQuick\.Timeline|QtQuick\.VirtualKeyboard|QT_IM_MODULE|qtvirtualkeyboard|LottieAnimation|TimelineAnimation|InputPanel", re.I)
+          refs = {"application": [], "other_qt_qml": []}
+          count = {"application": 0, "other_qt_qml": 0}
+          for path in data.rglob("*"):
+              if not path.is_file() or (path.suffix.lower() not in (".py", ".qml", ".js", ".mjs", ".json", ".ini", ".conf") and path.name != "qmldir"):
+                  continue
+              if any(t in path.parents for t in targets):
+                  continue
+              rel = path.relative_to(data)
+              vendor = "site-packages" in rel.parts or "runtime" in rel.parts
+              if vendor and qml not in path.parents:
+                  continue
+              key = "other_qt_qml" if vendor else "application"
+              count[key] += 1
+              for lineno, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
+                  if pattern.search(line):
+                      refs[key].append({"file": str(rel), "line": lineno, "text": line.strip()[:500]})
+          report = {"scanned_files": count, "references": refs,
+                    "optional_module_files": {name: sorted(str(p.relative_to(qml)) for p in target.rglob("*") if p.is_file()) for name, target in zip(names, targets)}}
+          Path("evidence/qml-references.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+          print(json.dumps({"scanned_files": count, "references": refs, "optional_file_counts": {k: len(v) for k,v in report["optional_module_files"].items()}}, ensure_ascii=True), flush=True)
+          PY
+      - name: Compare original and module-isolated GUI startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Get-ChildItem staged -Directory | Select-Object -First 1).FullName
+          $qml = Join-Path $root 'UmiOCR-data/site-packages/PySide2/qml'
+          $modules = @('Qt/labs/lottieqt','QtQuick/Timeline','QtQuick/VirtualKeyboard')
+          $hold = (New-Item -ItemType Directory -Path isolated-modules -Force).FullName
+          $crt = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Name -match '^(msvcp|vcruntime|ucrtbase|concrt|vcomp).*\.dll$' } | ForEach-Object {
+            [PSCustomObject]@{ path = $_.FullName.Substring($root.Length+1); version = $_.VersionInfo.FileVersion; product = $_.VersionInfo.ProductVersion; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+          })
+          $crt | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 evidence/crt-inventory.json
+          $results = @()
+          foreach ($mode in 'original','isolated') {
+            if ($mode -eq 'isolated') {
+              foreach ($name in $modules) {
+                Move-Item -LiteralPath (Join-Path $qml $name) -Destination (Join-Path $hold ($name.Replace('/','_')))
+              }
+            }
+            $launcher = Start-Process -FilePath (Join-Path $root 'Umi-OCR.exe') -WorkingDirectory $root -PassThru
+            $window = $null
+            $loaded = @()
+            try {
+              for ($i=0; $i -lt 15; $i++) {
+                Start-Sleep -Seconds 2
+                $owned = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase) })
+                $window = $owned | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle.ToInt64() -ne 0 -and $_.MainWindowTitle -match 'Umi.?OCR' -and $_.Responding } | Select-Object -First 1
+                if ($window) { break }
+              }
+              if ($window) {
+                $loaded = @($window.Modules | ForEach-Object { $_.FileName } | Where-Object { $_ -and $_.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Substring($root.Length+1) } | Sort-Object -Unique)
+              }
+              $results += [PSCustomObject]@{ mode = $mode; window_observed = [bool]$window; title = if($window){$window.MainWindowTitle}else{''}; loaded_candidate_modules = $loaded; optional_modules_loaded = @($loaded | Where-Object { $_ -match 'lottie|timeline|virtualkeyboard' }) }
+              $results[-1] | ConvertTo-Json -Depth 6 | Write-Output
+            } finally {
+              Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            }
+          }
+          $results | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 evidence/optional-gui.json
+          if (-not $results[0].window_observed -or -not $results[1].window_observed) { exit 1 }
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@main
+        with:
+          name: win7-qt-optional-module-evidence
+          path: evidence/
+          if-no-files-found: warn
