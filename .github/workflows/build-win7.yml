@@ -10,9 +10,22 @@ on:
       - 'tools/**'
       - 'overlays/**'
   workflow_dispatch:
+run-name: >-
+  Win7 CPU OCR -
+  ${{ github.event_name }} -
+  ${{ github.ref_name }}
+
 permissions:
   contents: read
   actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
 jobs:
   runner-image:
     name: ubuntu-latest - runner-image
@@ -25,12 +38,13 @@ jobs:
         uses: Grinch27/github-actions/.github/actions/resolve-runner-image@main
 
   model-inputs:
+    name: ${{ needs.runner-image.outputs.RUNNER_IMAGE }} - model-inputs
     needs: runner-image
     runs-on: ${{ needs.runner-image.outputs.RUNNER_IMAGE }}
     timeout-minutes: 15
     steps:
       - name: Acquire and inspect pinned GUI and v6 model inputs
-        shell: bash
+        id: model-inputs_acquire
         run: |
           set -euo pipefail
           mkdir -p evidence
@@ -44,6 +58,7 @@ jobs:
           cat evidence/v6-files.txt
           sha256sum rapid.7z.exe v6-models.tar.gz > evidence/input-SHA256SUMS.txt
       - name: Upload input inventory
+        id: model-inputs_evidence
         if: always()
         uses: actions/upload-artifact@main
         with:
@@ -51,6 +66,7 @@ jobs:
           path: evidence/
           if-no-files-found: warn
       - name: Upload shared GUI and model inputs
+        id: model-inputs_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-shared-package-inputs
@@ -60,21 +76,26 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   engine:
+    name: ${{ needs.runner-image.outputs.RUNNER_IMAGE }} - engine
     needs: runner-image
     runs-on: ${{ needs.runner-image.outputs.RUNNER_IMAGE }}
     container: debian:trixie
     timeout-minutes: 90
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Install cross compiler and build tools
-        shell: bash
+        id: engine_dependencies
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 patch
           x86_64-w64-mingw32-g++-posix --version
           cmake --version
-      - uses: actions/checkout@main
+      - name: Checkout source
+        id: source_checkout
+        uses: actions/checkout@main
       - name: Acquire fixed engine source inputs
-        shell: bash
+        id: engine_sources
         run: |
           set -euo pipefail
           mkdir -p work/{ncnn,opencv,engine-source} evidence
@@ -93,7 +114,7 @@ jobs:
           tar -xzf work/engine.tar.gz -C work/engine-source --strip-components=1
           cp -a overlays/ncnn-engine/. work/engine-source/
       - name: Cross-build existing AVX2 CPU engine
-        shell: bash
+        id: engine_build
         run: |
           set -euo pipefail
           OCR_BUILD_JOBS=3 bash tools/build-win7.sh "$PWD/work/ncnn" "$PWD/work/opencv" "$PWD/work/engine-source" "$PWD/work/out"
@@ -101,6 +122,7 @@ jobs:
           x86_64-w64-mingw32-objdump -p work/out/engine/ppocr_ocr_cpu.exe | tee evidence/engine-pe.txt
           sha256sum work/out/engine/ppocr_ocr_cpu.exe > evidence/engine-SHA256SUMS.txt
       - name: Upload cross-build evidence
+        id: engine_evidence
         if: always()
         uses: actions/upload-artifact@main
         with:
@@ -108,12 +130,14 @@ jobs:
           path: evidence/
           if-no-files-found: warn
       - name: Upload engine candidate
+        id: engine_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-avx2-engine-candidate
           path: work/out/engine/ppocr_ocr_cpu.exe
           if-no-files-found: error
       - name: Upload corresponding engine source inputs
+        id: engine_sources_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-engine-source-inputs
@@ -124,27 +148,36 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   packages:
+    name: windows-2025 - packages
     needs: [model-inputs, engine]
     runs-on: windows-2025
     timeout-minutes: 45
     env:
       PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@main
-      - uses: actions/download-artifact@main
+      - name: Checkout source
+        id: source_checkout
+        uses: actions/checkout@main
+      - name: Download engine candidate
+        id: engine_download
+        uses: actions/download-artifact@main
         with:
           name: win7-avx2-engine-candidate
           path: engine
-      - uses: actions/download-artifact@main
+      - name: Download shared GUI and model inputs
+        id: model-inputs_download
+        uses: actions/download-artifact@main
         with:
           name: win7-shared-package-inputs
           path: inputs
-      - uses: actions/download-artifact@main
+      - name: Download corresponding engine source inputs
+        id: engine_sources_download
+        uses: actions/download-artifact@main
         with:
           name: win7-engine-source-inputs
           path: sources
       - name: Restore GUI, model and corresponding source inputs
-        shell: bash
+        id: packages_inputs
         run: |
           set -euo pipefail
           mkdir -p rapid models-source wheels evidence dist sources
@@ -187,7 +220,7 @@ jobs:
           git archive --format=tar.gz --output=sources/project-source.tar.gz HEAD
           sha256sum sources/* > evidence/source-sha256.txt
       - name: Assemble independent GUI candidates and test bundled runtime
-        shell: bash
+        id: packages_build
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -341,6 +374,7 @@ jobs:
           PY
           sha256sum dist/*.zip | tee evidence/package-sha256.txt
       - name: Upload packaging evidence
+        id: packages_evidence
         if: always()
         uses: actions/upload-artifact@main
         with:
@@ -348,6 +382,7 @@ jobs:
           path: evidence/
           if-no-files-found: warn
       - name: Upload independent GUI candidate ZIPs
+        id: packages_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-v6-gui-candidates

@@ -19,29 +19,49 @@ on:
         required: false
         type: string
         default: ubuntu-24.04
+run-name: >-
+  Win7 source staging and GUI verification -
+  ${{ github.event_name }} -
+  ${{ github.ref_name }}
+
 permissions:
   contents: read
   actions: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+
 jobs:
   sources:
+    name: ${{ inputs.runner_image || 'ubuntu-24.04' }} - sources
     runs-on: ${{ inputs.runner_image || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@main
-      - uses: actions/download-artifact@main
+      - name: Checkout source
+        id: source_checkout
+        uses: actions/checkout@main
+      - name: Download GUI candidates
+        id: packages_download
+        uses: actions/download-artifact@main
         with:
           name: win7-v6-gui-candidates
           run-id: ${{ inputs.source_run }}
           github-token: ${{ github.token }}
           path: candidates
-      - uses: actions/download-artifact@main
+      - name: Download packaging evidence
+        id: packages_evidence_download
+        uses: actions/download-artifact@main
         with:
           name: win7-package-evidence
           run-id: ${{ inputs.source_run }}
           github-token: ${{ github.token }}
           path: build-evidence
       - name: Acquire fixed upstream source and wheel references
-        shell: bash
+        id: sources_acquire
         run: |
           set -euo pipefail
           mkdir -p shared-sources wheels evidence dist
@@ -65,7 +85,7 @@ jobs:
           tar -tf shared-sources/pyside-setup-opensource-src-5.15.2.1.tar.gz > evidence/pyside-source-files.txt
           tar -tf shared-sources/avafly-v0.3.1-source.tar.gz > evidence/avafly-source-files.txt
       - name: Stage shared source and runtime ZIP candidates
-        shell: bash
+        id: sources_stage
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -198,6 +218,7 @@ jobs:
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Upload source staging evidence
+        id: sources_evidence
         if: always()
         uses: actions/upload-artifact@main
         with:
@@ -205,6 +226,7 @@ jobs:
           path: evidence/
           if-no-files-found: warn
       - name: Upload source-separated runtime candidates
+        id: sources_runtime_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-source-separated-runtime-candidates
@@ -212,6 +234,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Upload companion source candidate
+        id: sources_upload
         uses: actions/upload-artifact@main
         with:
           name: win7-corresponding-sources-candidate
@@ -221,15 +244,19 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   gui:
+    name: windows-2025 - gui
     needs: sources
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@main
+      - name: Download source-separated runtime candidates
+        id: sources_runtime_download
+        uses: actions/download-artifact@main
         with:
           name: win7-source-separated-runtime-candidates
           path: candidates
       - name: Launch source-separated GUI and inspect candidate process windows
+        id: gui_test
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -272,6 +299,7 @@ jobs:
           $results | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 evidence/gui-launch.json
           if (@($results | Where-Object { -not $_.main_window_observed }).Count -gt 0) { exit 1 }
       - name: Upload real GUI launch evidence
+        id: gui_evidence
         if: always()
         uses: actions/upload-artifact@main
         with:
