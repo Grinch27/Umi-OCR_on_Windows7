@@ -14,12 +14,17 @@ on:
       source_run:
         required: true
         type: string
+      runner_image:
+        description: 'Ubuntu x64 runner label resolved by the build workflow'
+        required: false
+        type: string
+        default: ubuntu-24.04
 permissions:
   contents: read
   actions: read
 jobs:
   sources:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner_image || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@main
