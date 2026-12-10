@@ -137,7 +137,7 @@ jobs:
             --mount "type=bind,src=$PWD/evidence,dst=/workspace/evidence" \
             --workdir /workspace win7-engine:local bash -s <<'BUILD'
           set -euo pipefail
-          OCR_BUILD_JOBS=3 bash tools/build-win7.sh "$PWD/work/ncnn" "$PWD/work/opencv" "$PWD/work/engine-source" "$PWD/work/out"
+          CMAKE_POLICY_VERSION_MINIMUM=3.5 OCR_BUILD_JOBS=3 bash tools/build-win7.sh "$PWD/work/ncnn" "$PWD/work/opencv" "$PWD/work/engine-source" "$PWD/work/out"
           test -s work/out/engine/ppocr_ocr_cpu.exe
           x86_64-w64-mingw32-objdump -p work/out/engine/ppocr_ocr_cpu.exe | tee evidence/engine-pe.txt
           sha256sum work/out/engine/ppocr_ocr_cpu.exe > evidence/engine-SHA256SUMS.txt
