@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build --load --progress=plain --tag win7-engine:local - <<'DOCKERFILE'
-          FROM debian:trixie
+          FROM ubuntu:devel
           ENV DEBIAN_FRONTEND=noninteractive
           RUN apt-get update \
             && apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 patch \
