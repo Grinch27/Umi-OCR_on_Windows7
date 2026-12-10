@@ -79,24 +79,35 @@ jobs:
     name: ${{ needs.runner-image.outputs.RUNNER_IMAGE }} - engine
     needs: runner-image
     runs-on: ${{ needs.runner-image.outputs.RUNNER_IMAGE }}
-    container: debian:trixie
     timeout-minutes: 90
-    env:
-      DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Install cross compiler and build tools
+      - name: Build cross compiler and build tools image
         id: engine_dependencies
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 patch
-          x86_64-w64-mingw32-g++-posix --version
-          cmake --version
+          set -euo pipefail
+          docker buildx build --load --progress=plain --tag win7-engine:local - <<'DOCKERFILE'
+          FROM debian:trixie
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update \
+            && apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 patch \
+            && x86_64-w64-mingw32-g++-posix --version \
+            && cmake --version
+          DOCKERFILE
       - name: Checkout source
         id: source_checkout
         uses: actions/checkout@main
       - name: Acquire fixed engine source inputs
         id: engine_sources
         run: |
+          set -euo pipefail
+          mkdir -p work evidence
+          docker run --rm -i \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp --env GIT_TERMINAL_PROMPT \
+            --mount "type=bind,src=$PWD/overlays,dst=/workspace/overlays,readonly" \
+            --mount "type=bind,src=$PWD/work,dst=/workspace/work" \
+            --mount "type=bind,src=$PWD/evidence,dst=/workspace/evidence" \
+            --workdir /workspace win7-engine:local bash -s <<'SOURCES'
           set -euo pipefail
           mkdir -p work/{ncnn,opencv,engine-source} evidence
           curl -fL --retry 2 --max-time 300 -o work/ncnn.tar.gz https://codeload.github.com/Tencent/ncnn/tar.gz/refs/tags/20241226
@@ -113,14 +124,24 @@ jobs:
           tar -xzf work/opencv.tar.gz -C work/opencv --strip-components=1
           tar -xzf work/engine.tar.gz -C work/engine-source --strip-components=1
           cp -a overlays/ncnn-engine/. work/engine-source/
+          SOURCES
       - name: Cross-build existing AVX2 CPU engine
         id: engine_build
         run: |
+          set -euo pipefail
+          docker run --rm -i \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp --env GIT_TERMINAL_PROMPT \
+            --mount "type=bind,src=$PWD/tools,dst=/workspace/tools,readonly" \
+            --mount "type=bind,src=$PWD/work,dst=/workspace/work" \
+            --mount "type=bind,src=$PWD/evidence,dst=/workspace/evidence" \
+            --workdir /workspace win7-engine:local bash -s <<'BUILD'
           set -euo pipefail
           OCR_BUILD_JOBS=3 bash tools/build-win7.sh "$PWD/work/ncnn" "$PWD/work/opencv" "$PWD/work/engine-source" "$PWD/work/out"
           test -s work/out/engine/ppocr_ocr_cpu.exe
           x86_64-w64-mingw32-objdump -p work/out/engine/ppocr_ocr_cpu.exe | tee evidence/engine-pe.txt
           sha256sum work/out/engine/ppocr_ocr_cpu.exe > evidence/engine-SHA256SUMS.txt
+          BUILD
       - name: Upload cross-build evidence
         id: engine_evidence
         if: always()
